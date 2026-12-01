@@ -133,7 +133,8 @@ catalogs for runs against a model endpoint:
   formatter requires fields absent from its dataset. The baseline also omits
   the AIME and LiveCodeBench cases.
 - LM Evaluation Harness omits ACLUE, CMMLU, SCROLLS, and Pile tasks that fail
-  dataset loading because remote-code trust is not enabled. It also omits
+  dataset loading because remote-code trust is not enabled, including
+  `qasper_freeform`, which requires `trust_remote_code=True`. It also omits
   `careqa_open_perplexity` and `tinyTruthfulQA`, which require additional
   packages, and the affected HumanEval/MBPP tasks that require code execution
   opt-in or are unavailable in the adapter.
