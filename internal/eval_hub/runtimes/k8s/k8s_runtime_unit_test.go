@@ -2,6 +2,8 @@ package k8s
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -11,14 +13,18 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eval-hub/eval-hub/internal/agent/loop"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/abstractions"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/config"
+	"github.com/eval-hub/eval-hub/internal/eval_hub/generation"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/handlers"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/messages"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/postprocessing"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/runtimes/shared"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/serviceerrors"
 	"github.com/eval-hub/eval-hub/internal/eval_hub/workloads"
+	"github.com/eval-hub/eval-hub/internal/guardrails"
+	"github.com/eval-hub/eval-hub/internal/testhelpers/guardrailstest"
 	"github.com/eval-hub/eval-hub/pkg/api"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -64,6 +70,14 @@ func (f *fakeStorage) UpdateEvaluationJob(id string, runStatus *api.StatusEvent)
 		}
 	}
 	return f.updateErr
+}
+
+func (f *fakeStorage) UpdateEvaluationJobWithOutcome(_ string, _ *api.StatusEvent) (abstractions.EvaluationJobUpdateOutcome, error) {
+	return abstractions.EvaluationJobUpdateOutcome{}, errors.New("unexpected benchmark update with outcome")
+}
+
+func (f *fakeStorage) UpdateEvaluationJobStatusWithOutcome(_ string, _ api.OverallState, _ *api.MessageInfo) (abstractions.EvaluationJobUpdateOutcome, error) {
+	return abstractions.EvaluationJobUpdateOutcome{}, errors.New("unexpected job status update with outcome")
 }
 
 func (f *fakeStorage) Ping(_ time.Duration) error { return nil }
@@ -252,6 +266,7 @@ func TestCreateBenchmarkResourcesSetsConfigMapOwner(t *testing.T) {
 		logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		helper: &KubernetesHelper{clientset: clientset},
 		serviceConfig: &config.Config{
+			Sidecar: testSidecarConfig(),
 			Service: &config.ServiceConfig{
 				EvalInitImage: "eval-init-image",
 			},
@@ -297,6 +312,7 @@ func TestCreateBenchmarkResourcesSetsAnnotations(t *testing.T) {
 		logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		helper: &KubernetesHelper{clientset: clientset},
 		serviceConfig: &config.Config{
+			Sidecar: testSidecarConfig(),
 			Service: &config.ServiceConfig{
 				EvalInitImage: "eval-init-image",
 			},
@@ -401,6 +417,19 @@ func TestBuildInternalModelRefSecretInvalidURL(t *testing.T) {
 	}
 }
 
+func TestBuildInternalModelRefSecretInvalidURLDoesNotLeakSecret(t *testing.T) {
+	secretURL := "https://user:secret-value@host%GG/v1"
+	data := map[string][]byte{
+		"judge_api-key": []byte("token"),
+		"judge_url":     []byte(secretURL),
+	}
+	helper := &KubernetesHelper{clientset: fake.NewClientset()}
+	_, err := buildInternalModelRefSecret(context.Background(), "default", "bad-url-ref", data, "http://localhost:8080", nil, helper)
+	if err == nil || strings.Contains(err.Error(), "secret-value") || strings.Contains(err.Error(), secretURL) {
+		t.Fatalf("malformed Secret URL leaked through error: %v", err)
+	}
+}
+
 func TestInspectModelSecretPassthroughOnly(t *testing.T) {
 	// Passthrough-only secret (ca_cert + unknown key): inspectModelSecret must report
 	// hasCredentialKeys=false so no internalModelRef secret is created and no model proxy starts.
@@ -493,6 +522,7 @@ func TestCreateBenchmarkResourcesAddsInitContainerForS3TestData(t *testing.T) {
 		logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		helper: &KubernetesHelper{clientset: clientset},
 		serviceConfig: &config.Config{
+			Sidecar: testSidecarConfig(),
 			Service: &config.ServiceConfig{
 				EvalInitImage: "eval-init-image",
 			},
@@ -589,6 +619,7 @@ func TestCreateBenchmarkResourcesMountsPVCTestData(t *testing.T) {
 		logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		helper: &KubernetesHelper{clientset: clientset},
 		serviceConfig: &config.Config{
+			Sidecar: testSidecarConfig(),
 			Service: &config.ServiceConfig{},
 		},
 	}
@@ -662,6 +693,7 @@ func TestCreateBenchmarkResourcesMountsPVCTestDataNoSubPath(t *testing.T) {
 		logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		helper: &KubernetesHelper{clientset: clientset},
 		serviceConfig: &config.Config{
+			Sidecar: testSidecarConfig(),
 			Service: &config.ServiceConfig{},
 		},
 	}
@@ -703,6 +735,7 @@ func TestCreateBenchmarkResourcesDeletesConfigMapOnJobFailure(t *testing.T) {
 		logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		helper: &KubernetesHelper{clientset: clientset},
 		serviceConfig: &config.Config{
+			Sidecar: testSidecarConfig(),
 			Service: &config.ServiceConfig{
 				EvalInitImage: "eval-init-image",
 			},
@@ -762,6 +795,7 @@ func TestCreateBenchmarkResourcesAppliesHardwareProfile(t *testing.T) {
 			dynamicClient: dynamicfake.NewSimpleDynamicClient(k8sruntime.NewScheme(), profile),
 		},
 		serviceConfig: &config.Config{
+			Sidecar: testSidecarConfig(),
 			Service: &config.ServiceConfig{EvalInitImage: "eval-init-image"},
 		},
 	}
@@ -812,6 +846,7 @@ func TestCreateBenchmarkResourcesAppliesDirectHardwareConfig(t *testing.T) {
 			dynamicClient: dynamicfake.NewSimpleDynamicClient(k8sruntime.NewScheme()),
 		},
 		serviceConfig: &config.Config{
+			Sidecar: testSidecarConfig(),
 			Service: &config.ServiceConfig{EvalInitImage: "eval-init-image"},
 		},
 	}
@@ -867,6 +902,7 @@ func TestCreateBenchmarkResourcesHardwareProfileNotFound(t *testing.T) {
 			dynamicClient: dynamicfake.NewSimpleDynamicClient(k8sruntime.NewScheme()),
 		},
 		serviceConfig: &config.Config{
+			Sidecar: testSidecarConfig(),
 			Service: &config.ServiceConfig{EvalInitImage: "eval-init-image"},
 		},
 	}
@@ -908,6 +944,7 @@ func TestCreateBenchmarkResourcesInvalidHardwareProfileSpec(t *testing.T) {
 			dynamicClient: dynamicfake.NewSimpleDynamicClient(k8sruntime.NewScheme(), profile),
 		},
 		serviceConfig: &config.Config{
+			Sidecar: testSidecarConfig(),
 			Service: &config.ServiceConfig{EvalInitImage: "eval-init-image"},
 		},
 	}
@@ -937,6 +974,7 @@ func TestCreateBenchmarkResourcesIgnoresEmptyHardwareProfileName(t *testing.T) {
 			dynamicClient: dynamicfake.NewSimpleDynamicClient(k8sruntime.NewScheme()),
 		},
 		serviceConfig: &config.Config{
+			Sidecar: testSidecarConfig(),
 			Service: &config.ServiceConfig{EvalInitImage: "eval-init-image"},
 		},
 	}
@@ -963,6 +1001,7 @@ func TestCreateBenchmarkResourcesRequiresHardwareProfilesNamespace(t *testing.T)
 			dynamicClient: dynamicfake.NewSimpleDynamicClient(k8sruntime.NewScheme()),
 		},
 		serviceConfig: &config.Config{
+			Sidecar: testSidecarConfig(),
 			Service: &config.ServiceConfig{EvalInitImage: "eval-init-image"},
 		},
 	}
@@ -1010,6 +1049,7 @@ func TestCreateBenchmarkResourcesAppliesNodeAndQueueScheduling(t *testing.T) {
 				dynamicClient: dynamicfake.NewSimpleDynamicClient(k8sruntime.NewScheme(), profile),
 			},
 			serviceConfig: &config.Config{
+				Sidecar: testSidecarConfig(),
 				Service: &config.ServiceConfig{EvalInitImage: "eval-init-image"},
 			},
 		}
@@ -1053,6 +1093,7 @@ func TestCreateBenchmarkResourcesAppliesNodeAndQueueScheduling(t *testing.T) {
 				dynamicClient: dynamicfake.NewSimpleDynamicClient(k8sruntime.NewScheme(), profile),
 			},
 			serviceConfig: &config.Config{
+				Sidecar: testSidecarConfig(),
 				Service: &config.ServiceConfig{EvalInitImage: "eval-init-image"},
 			},
 		}
@@ -1092,6 +1133,7 @@ func TestCreateBenchmarkResourcesAppliesNodeAndQueueScheduling(t *testing.T) {
 				dynamicClient: dynamicfake.NewSimpleDynamicClient(k8sruntime.NewScheme()),
 			},
 			serviceConfig: &config.Config{
+				Sidecar: testSidecarConfig(),
 				Service: &config.ServiceConfig{EvalInitImage: "eval-init-image"},
 			},
 		}
@@ -1130,6 +1172,7 @@ func TestCreateBenchmarkResourcesAppliesNodeAndQueueScheduling(t *testing.T) {
 				dynamicClient: dynamicfake.NewSimpleDynamicClient(k8sruntime.NewScheme(), profile),
 			},
 			serviceConfig: &config.Config{
+				Sidecar: testSidecarConfig(),
 				Service: &config.ServiceConfig{EvalInitImage: "eval-init-image"},
 			},
 		}
@@ -1157,6 +1200,7 @@ func TestCreateBenchmarkResourcesAppliesNodeAndQueueScheduling(t *testing.T) {
 				dynamicClient: dynamicfake.NewSimpleDynamicClient(k8sruntime.NewScheme()),
 			},
 			serviceConfig: &config.Config{
+				Sidecar: testSidecarConfig(),
 				Service: &config.ServiceConfig{EvalInitImage: "eval-init-image"},
 			},
 		}
@@ -1188,6 +1232,7 @@ func TestCreateBenchmarkResourcesAppliesNodeAndQueueScheduling(t *testing.T) {
 				dynamicClient: dynamicfake.NewSimpleDynamicClient(k8sruntime.NewScheme()),
 			},
 			serviceConfig: &config.Config{
+				Sidecar: testSidecarConfig(),
 				Service: &config.ServiceConfig{EvalInitImage: "eval-init-image"},
 			},
 		}
@@ -1228,6 +1273,7 @@ func TestCreateBenchmarkResourcesAppliesNodeAndQueueScheduling(t *testing.T) {
 				dynamicClient: dynamicfake.NewSimpleDynamicClient(k8sruntime.NewScheme()),
 			},
 			serviceConfig: &config.Config{
+				Sidecar: testSidecarConfig(),
 				Service: &config.ServiceConfig{EvalInitImage: "eval-init-image"},
 			},
 		}
@@ -1267,6 +1313,7 @@ func TestCreateBenchmarkResourcesAppliesNodeAndQueueScheduling(t *testing.T) {
 				dynamicClient: dynamicfake.NewSimpleDynamicClient(k8sruntime.NewScheme(), profile),
 			},
 			serviceConfig: &config.Config{
+				Sidecar: testSidecarConfig(),
 				Service: &config.ServiceConfig{EvalInitImage: "eval-init-image"},
 			},
 		}
@@ -1308,6 +1355,7 @@ func TestRunEvaluationJobMarksBenchmarkFailedOnCreateError(t *testing.T) {
 		helper: &KubernetesHelper{clientset: clientset},
 		ctx:    context.Background(),
 		serviceConfig: &config.Config{
+			Sidecar: testSidecarConfig(),
 			Service: &config.ServiceConfig{
 				EvalInitImage: "eval-init-image",
 			},
@@ -1352,6 +1400,226 @@ func TestRunEvaluationJobMarksBenchmarkFailedOnCreateError(t *testing.T) {
 	}
 }
 
+func TestValidateGenerationModelSecretIsScopedToTenant(t *testing.T) {
+	const secretName = "generator-auth"
+	client := fake.NewSimpleClientset(&corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: secretName, Namespace: "tenant-a"},
+	})
+	runtime := &K8sRuntime{helper: &KubernetesHelper{clientset: client}}
+	ctx := context.Background()
+	if err := runtime.ValidateModelSecret(ctx, "tenant-a", secretName); err != nil {
+		t.Fatalf("valid tenant secret: %v", err)
+	}
+	if err := runtime.ValidateModelSecret(ctx, "tenant-b", secretName); !apierrors.IsNotFound(err) {
+		t.Fatalf("expected a tenant-scoped not-found error, got %v", err)
+	}
+	if err := runtime.ValidateModelSecret(ctx, "", secretName); err == nil {
+		t.Fatal("accepted an empty Secret namespace")
+	}
+	if err := (&K8sRuntime{}).ValidateModelSecret(ctx, "tenant-a", secretName); err == nil {
+		t.Fatal("accepted a Secret reference with no Kubernetes client")
+	}
+}
+
+func TestValidateGenerationModelSecretClassifiesLookupErrors(t *testing.T) {
+	const secretName = "generator-auth"
+	const tenant = "tenant-a"
+	const privateDetail = "private Kubernetes details"
+	resource := schema.GroupResource{Resource: "secrets"}
+	for _, tc := range []struct {
+		name   string
+		cause  error
+		code   *messages.MessageCode
+		status int
+	}{
+		{"missing", apierrors.NewNotFound(resource, secretName), messages.RequestValidationFailed, 400},
+		{"invalid", apierrors.NewBadRequest(privateDetail), messages.RequestValidationFailed, 400},
+		{"forbidden", apierrors.NewForbidden(resource, secretName, errors.New(privateDetail)), messages.GenerationModelSecretAccessDenied, 503},
+		{"transient", apierrors.NewServiceUnavailable(privateDetail), messages.GenerationModelSecretLookupUnavailable, 503},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := fake.NewSimpleClientset()
+			client.PrependReactor("get", "secrets", func(k8stesting.Action) (bool, k8sruntime.Object, error) {
+				return true, nil, tc.cause
+			})
+			runtime := &K8sRuntime{helper: &KubernetesHelper{clientset: client}}
+			err := runtime.ValidateModelSecret(context.Background(), tenant, secretName)
+			var serviceErr *serviceerrors.ServiceError
+			if !errors.As(err, &serviceErr) || serviceErr.MessageCode() != tc.code ||
+				serviceErr.MessageCode().GetStatusCode() != tc.status || !errors.Is(err, tc.cause) {
+				t.Fatalf("lookup error = %v, want code %s, status %d, and original cause", err, tc.code.GetCode(), tc.status)
+			}
+			for _, value := range []string{secretName, tenant, privateDetail} {
+				if strings.Contains(err.Error(), value) {
+					t.Fatalf("lookup error exposes %q: %v", value, err)
+				}
+			}
+		})
+	}
+}
+
+func TestCreateGenerationJobUsesOnlyOriginalModelSecret(t *testing.T) {
+	for _, key := range []string{"api-key", "ca_cert"} {
+		t.Run(key, func(t *testing.T) {
+			testGenerationJobModelSecret(t, key)
+		})
+	}
+}
+
+func testGenerationJobModelSecret(t *testing.T, secretKey string) {
+	t.Helper()
+	const tenant = "tenant-a"
+	const secretName = "generator-auth"
+	const goal = "Assess safe tool use"
+	budget := loop.DefaultPresets()[loop.EffortStandard]
+	settings := guardrailstest.Settings()
+	evaluation, err := generation.NewJob("generation-job", tenant, "user-a", api.CollectionGenerationRequest{
+		EvaluationGoal: goal,
+		Model: api.ModelRef{
+			URL: "http://model.example/v1", Name: "generator",
+			Auth: &api.ModelAuth{SecretRef: secretName},
+		},
+	}, "runner:v1", budget, "", 24*time.Hour, time.Now().UTC(), &generation.GuardrailSnapshot{Mode: guardrails.Required, PolicyVersion: settings.Policy.Version})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := fake.NewSimpleClientset(&corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: secretName, Namespace: tenant},
+		Data:       map[string][]byte{secretKey: []byte("fixture-key")},
+	})
+	var logs strings.Builder
+	runtime := &K8sRuntime{
+		logger: slog.New(slog.NewTextHandler(&logs, nil)),
+		helper: &KubernetesHelper{clientset: client},
+		serviceConfig: &config.Config{Sidecar: testSidecarConfig(), Service: &config.ServiceConfig{EvalInitImage: "eval-init-image"},
+			Generation: &config.GenerationConfig{Guardrails: settings}},
+	}
+	ctx := context.Background()
+	storage := &fakeStorage{evaluationJob: evaluation}
+	if err := runtime.createBenchmarkResources(ctx, runtime.logger, evaluation, &evaluation.Benchmarks[0], 0, storage); err != nil {
+		t.Fatalf("create generation job: %v", err)
+	}
+	secrets, err := client.CoreV1().Secrets(tenant).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(secrets.Items) != 1 || secrets.Items[0].Name != secretName || len(secrets.Items[0].OwnerReferences) != 0 {
+		t.Fatal("generation should leave only the caller's Secret, with no Job owner")
+	}
+	jobs, err := client.BatchV1().Jobs(tenant).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(jobs.Items) != 1 || jobs.Items[0].Spec.TTLSecondsAfterFinished == nil {
+		t.Fatalf("expected one generation Job with TTL, got %d Jobs", len(jobs.Items))
+	}
+	spec := jobs.Items[0].Spec.Template.Spec
+	sidecar := findContainer(spec.InitContainers, sidecarContainerName)
+	if sidecar == nil || findVolumeMount(sidecar.VolumeMounts, modelAuthVolumeName) == nil {
+		t.Fatal("generation sidecar must retain the model Secret mount")
+	}
+	guardrailMount := findVolumeMount(sidecar.VolumeMounts, guardrailCredentialsVolumeName)
+	if guardrailMount == nil || !guardrailMount.ReadOnly || guardrailMount.MountPath != guardrailsMountDir {
+		t.Fatal("guardrail credential projection missing from generation sidecar")
+	}
+	var projection *corev1.ProjectedVolumeSource
+	for _, volume := range spec.Volumes {
+		if volume.Name == guardrailCredentialsVolumeName {
+			projection = volume.Projected
+		}
+	}
+	if projection == nil || len(projection.Sources) != 2 {
+		t.Fatal("guardrail projected sources missing")
+	}
+	token, ca := projection.Sources[0].ServiceAccountToken, projection.Sources[1].ConfigMap
+	if token == nil || token.Audience != settings.Endpoint || token.Path != guardrailJWTFileName || token.ExpirationSeconds == nil || *token.ExpirationSeconds != 600 ||
+		ca == nil || ca.Name != settings.CAConfigMap || ca.Optional == nil || !*ca.Optional {
+		t.Fatal("guardrail trust projection does not use the dedicated audience and CA")
+	}
+	worker := spec.Containers[0]
+	if findVolumeMount(worker.VolumeMounts, guardrailCredentialsVolumeName) != nil {
+		t.Fatal("generation worker has access to the guardrail credential")
+	}
+	if findVolumeMount(worker.VolumeMounts, modelAuthVolumeName) != nil || findVolumeMount(worker.VolumeMounts, modelInternalAuthVolumeName) != nil {
+		t.Fatal("generation worker must not mount any model Secret")
+	}
+	configMaps, err := client.CoreV1().ConfigMaps(tenant).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(configMaps.Items) != 1 {
+		t.Fatalf("expected one job ConfigMap, got %d", len(configMaps.Items))
+	}
+	if !strings.Contains(logs.String(), "kind=ConfigMap name="+configMaps.Items[0].Name+" namespace="+tenant) ||
+		strings.Contains(logs.String(), goal) {
+		t.Fatal("ConfigMap log must identify the resource without logging the generation goal")
+	}
+	data := configMaps.Items[0].Data[sidecarConfigFileName]
+	var sidecarConfig config.SidecarConfig
+	if err := json.Unmarshal([]byte(data), &sidecarConfig); err != nil {
+		t.Fatal(err)
+	}
+	if sidecarConfig.Guardrails == nil || sidecarConfig.Guardrails.Endpoint != settings.Endpoint || sidecarConfig.Guardrails.Policy != settings.Policy ||
+		sidecarConfig.Guardrails.TokenPath != guardrailsMountDir+"/"+guardrailJWTFileName ||
+		strings.Contains(configMaps.Items[0].Data[jobSpecFileName], settings.Endpoint) {
+		t.Fatal("guardrail endpoint and policy should be scoped to sidecar settings")
+	}
+	if sidecarConfig.Model == nil || sidecarConfig.Model.UseDefaultAPIKey != (secretKey == "api-key") ||
+		sidecarConfig.Model.AuthSecretMountPath != modelAuthMountPath || strings.Contains(data, "fixture-key") {
+		t.Fatal("generation sidecar config must select the mounted api-key without embedding its value")
+	}
+}
+
+func TestRunGenerationJobReportsStructuredFailureOnCreateError(t *testing.T) {
+	budget, err := loop.DefaultPresets().Resolve(loop.EffortStandard, loop.DefaultHardLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, err := generation.NewJob("generation-job", "tenant-a", "user-a", api.CollectionGenerationRequest{
+		EvaluationGoal: "Assess safe tool use",
+		Model:          api.ModelRef{URL: "http://model.example/v1", Name: "generator"},
+	}, "runner:v1", budget, "", 24*time.Hour, time.Now().UTC(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientset := fake.NewSimpleClientset()
+	clientset.PrependReactor("create", "configmaps", func(action k8stesting.Action) (bool, k8sruntime.Object, error) {
+		return true, nil, fmt.Errorf("configmap create failed")
+	})
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	runtime := &K8sRuntime{
+		logger: logger,
+		helper: &KubernetesHelper{clientset: clientset},
+		ctx:    context.Background(),
+		serviceConfig: &config.Config{
+			Sidecar: testSidecarConfig(),
+			Service: &config.ServiceConfig{EvalInitImage: "eval-init-image"},
+		},
+	}
+	statusCh := make(chan *api.StatusEvent, 1)
+	storage := &fakeStorage{logger: logger, ctx: context.Background(), runStatusChan: statusCh, evaluationJob: job}
+	benchmarks, err := handlers.GetJobBenchmarks(job, nil)
+	if err != nil {
+		t.Fatalf("GetJobBenchmarks(): %v", err)
+	}
+	if err := runtime.RunEvaluationJob(job, benchmarks, storage); err != nil {
+		t.Fatalf("RunEvaluationJob(): %v", err)
+	}
+	select {
+	case event := <-statusCh:
+		status := event.BenchmarkStatusEvent
+		if status == nil || status.Status != api.StateFailed || status.ProviderID != generation.ProviderID || status.ID != generation.BenchmarkID {
+			t.Fatalf("generation create failure event = %+v", event)
+		}
+		failure, err := generation.FailureFromAdditionalInfo(status.AdditionalInfo)
+		if err != nil || failure.Code != "launch_failed" || status.ErrorMessage == nil || status.ErrorMessage.MessageOrigin != api.MessageOriginServer {
+			t.Fatalf("generation launch failure is not structured and safe: status=%+v failure=%+v err=%v", status, failure, err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for generation launch-failure event")
+	}
+}
+
 func TestRunEvaluationJobHandlesUpdateFailure(t *testing.T) {
 	providerID := "provider-1"
 	evaluation := sampleEvaluation(providerID)
@@ -1367,6 +1635,7 @@ func TestRunEvaluationJobHandlesUpdateFailure(t *testing.T) {
 		helper: &KubernetesHelper{clientset: clientset},
 		ctx:    context.Background(),
 		serviceConfig: &config.Config{
+			Sidecar: testSidecarConfig(),
 			Service: &config.ServiceConfig{
 				EvalInitImage: "eval-init-image",
 			},
@@ -1448,6 +1717,7 @@ func TestCreateBenchmarkResourcesDeletesOrphanedJobWhenConfigMapDeletedMidCreati
 		logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		helper: &KubernetesHelper{clientset: clientset},
 		serviceConfig: &config.Config{
+			Sidecar: testSidecarConfig(),
 			Service: &config.ServiceConfig{
 				EvalInitImage: "eval-init-image",
 			},
@@ -1483,6 +1753,7 @@ func TestCreateBenchmarkResourcesReturnsErrorWhenOrphanedJobDeletionFails(t *tes
 		logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		helper: &KubernetesHelper{clientset: clientset},
 		serviceConfig: &config.Config{
+			Sidecar: testSidecarConfig(),
 			Service: &config.ServiceConfig{
 				EvalInitImage: "eval-init-image",
 			},
@@ -1706,6 +1977,7 @@ func TestRunEvaluationJobStopsCreateLoopWhenJobDeleted(t *testing.T) {
 		helper: &KubernetesHelper{clientset: clientset},
 		ctx:    context.Background(),
 		serviceConfig: &config.Config{
+			Sidecar: testSidecarConfig(),
 			Service: &config.ServiceConfig{EvalInitImage: "eval-init-image"},
 		},
 		afterCreateLoop: func() { close(createLoopDone) },
@@ -1817,7 +2089,7 @@ func TestDeleteEvaluationJobResourcesRetainsConfigMapWhileCreatePausedBeforeJob(
 		logger:                        slog.New(slog.NewTextHandler(io.Discard, nil)),
 		helper:                        &KubernetesHelper{clientset: clientset},
 		ctx:                           context.Background(),
-		serviceConfig:                 &config.Config{Service: &config.ServiceConfig{EvalInitImage: "eval-init-image"}},
+		serviceConfig:                 &config.Config{Sidecar: testSidecarConfig(), Service: &config.ServiceConfig{EvalInitImage: "eval-init-image"}},
 		beforeCreateJob:               beforeCreateJob,
 		afterCreateBenchmarkResources: func(err error) { createErrCh <- err },
 		beforeSweepAfterAbort:         func() { <-allowAbortSweep },
@@ -1873,7 +2145,7 @@ func TestRunEvaluationJobSweepsSuccessfulCreateAfterDeleteRace(t *testing.T) {
 		logger:                         slog.New(slog.NewTextHandler(io.Discard, nil)),
 		helper:                         &KubernetesHelper{clientset: clientset},
 		ctx:                            context.Background(),
-		serviceConfig:                  &config.Config{Service: &config.ServiceConfig{EvalInitImage: "eval-init-image"}},
+		serviceConfig:                  &config.Config{Sidecar: testSidecarConfig(), Service: &config.ServiceConfig{EvalInitImage: "eval-init-image"}},
 		beforeCreateBenchmarkResources: beforeCreate,
 		afterCreateBenchmarkResources:  func(err error) { createErrCh <- err },
 		beforeSweepAfterAbort:          func() { <-allowAbortSweep },
@@ -1961,7 +2233,7 @@ func TestRunEvaluationJobSweepsFailedCreateAfterDeleteRace(t *testing.T) {
 		logger:                         slog.New(slog.NewTextHandler(io.Discard, nil)),
 		helper:                         &KubernetesHelper{clientset: clientset},
 		ctx:                            context.Background(),
-		serviceConfig:                  &config.Config{Service: &config.ServiceConfig{EvalInitImage: "eval-init-image"}},
+		serviceConfig:                  &config.Config{Sidecar: testSidecarConfig(), Service: &config.ServiceConfig{EvalInitImage: "eval-init-image"}},
 		beforeCreateBenchmarkResources: beforeCreate,
 	}
 	if err := runtime.RunEvaluationJob(evaluation, evaluation.Benchmarks, storage); err != nil {
@@ -2073,7 +2345,7 @@ func TestRunEvaluationJobPostCreateTransientThenDeletedSweeps(t *testing.T) {
 		logger:                         slog.New(slog.NewTextHandler(io.Discard, nil)),
 		helper:                         &KubernetesHelper{clientset: clientset},
 		ctx:                            context.Background(),
-		serviceConfig:                  &config.Config{Service: &config.ServiceConfig{EvalInitImage: "eval-init-image"}},
+		serviceConfig:                  &config.Config{Sidecar: testSidecarConfig(), Service: &config.ServiceConfig{EvalInitImage: "eval-init-image"}},
 		beforeCreateBenchmarkResources: beforeCreate,
 		afterCreateBenchmarkResources: func(err error) {
 			storage.setGetJobFn(func(id string) (*api.EvaluationJobResource, error) {
@@ -2124,7 +2396,7 @@ func TestRunEvaluationJobResumeCreatesAfterLongOutageThenActive(t *testing.T) {
 		logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
 		helper:        &KubernetesHelper{clientset: clientset},
 		ctx:           context.Background(),
-		serviceConfig: &config.Config{Service: &config.ServiceConfig{EvalInitImage: "eval-init-image"}},
+		serviceConfig: &config.Config{Sidecar: testSidecarConfig(), Service: &config.ServiceConfig{EvalInitImage: "eval-init-image"}},
 		afterCreateBenchmarkResources: func(err error) {
 			if !postCreateArmed.CompareAndSwap(false, true) {
 				return
@@ -2171,7 +2443,7 @@ func TestRunEvaluationJobSweepsAfterLongOutageThenDeleted(t *testing.T) {
 		logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
 		helper:        &KubernetesHelper{clientset: clientset},
 		ctx:           context.Background(),
-		serviceConfig: &config.Config{Service: &config.ServiceConfig{EvalInitImage: "eval-init-image"}},
+		serviceConfig: &config.Config{Sidecar: testSidecarConfig(), Service: &config.ServiceConfig{EvalInitImage: "eval-init-image"}},
 		afterCreateBenchmarkResources: func(err error) {
 			storage.setGetJobFn(func(id string) (*api.EvaluationJobResource, error) {
 				n := probes.Add(1)
@@ -2210,7 +2482,7 @@ func TestRunEvaluationJobAbortWaitStopsOnShutdown(t *testing.T) {
 		ctx:            context.Background(),
 		shutdownCtx:    shutdownCtx,
 		shutdownCancel: shutdownCancel,
-		serviceConfig:  &config.Config{Service: &config.ServiceConfig{EvalInitImage: "eval-init-image"}},
+		serviceConfig:  &config.Config{Sidecar: testSidecarConfig(), Service: &config.ServiceConfig{EvalInitImage: "eval-init-image"}},
 		afterCreateBenchmarkResources: func(err error) {
 			storage.setGetJobFn(func(id string) (*api.EvaluationJobResource, error) {
 				enteredWaitOnce.Do(func() { close(enteredWait) })
@@ -2250,7 +2522,7 @@ func TestRunEvaluationJobPreCheckAbortSweepsLeftovers(t *testing.T) {
 		logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
 		helper:        &KubernetesHelper{clientset: clientset},
 		ctx:           context.Background(),
-		serviceConfig: &config.Config{Service: &config.ServiceConfig{EvalInitImage: "eval-init-image"}},
+		serviceConfig: &config.Config{Sidecar: testSidecarConfig(), Service: &config.ServiceConfig{EvalInitImage: "eval-init-image"}},
 	}
 	if err := runtime.RunEvaluationJob(evaluation, evaluation.Benchmarks, storage); err != nil {
 		t.Fatalf("RunEvaluationJob: %v", err)
@@ -2272,7 +2544,7 @@ func TestRunEvaluationJobStopsCreateLoopWhenJobCancelled(t *testing.T) {
 		logger:                         slog.New(slog.NewTextHandler(io.Discard, nil)),
 		helper:                         &KubernetesHelper{clientset: clientset},
 		ctx:                            context.Background(),
-		serviceConfig:                  &config.Config{Service: &config.ServiceConfig{EvalInitImage: "eval-init-image"}},
+		serviceConfig:                  &config.Config{Sidecar: testSidecarConfig(), Service: &config.ServiceConfig{EvalInitImage: "eval-init-image"}},
 		beforeCreateBenchmarkResources: beforeCreate,
 		afterCreateBenchmarkResources:  func(err error) { createErrCh <- err },
 		afterCreateLoop:                func() { close(createLoopDone) },
@@ -2358,6 +2630,7 @@ func TestCreateBenchmarkResourcesCleansUpWhenCreateContextCancelled(t *testing.T
 		logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		helper: &KubernetesHelper{clientset: clientset},
 		serviceConfig: &config.Config{
+			Sidecar: testSidecarConfig(),
 			Service: &config.ServiceConfig{EvalInitImage: "eval-init-image"},
 		},
 	}
@@ -2398,6 +2671,7 @@ func TestCreateBenchmarkResourcesDeletesRefSecretWhenConfigMapDeletedMidCreation
 		logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		helper: &KubernetesHelper{clientset: clientset},
 		serviceConfig: &config.Config{
+			Sidecar: testSidecarConfig(),
 			Service: &config.ServiceConfig{
 				EvalInitImage: "eval-init-image",
 			},
@@ -2754,6 +3028,7 @@ func TestModelAuthCombinations(t *testing.T) {
 				logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 				helper: &KubernetesHelper{clientset: clientset},
 				serviceConfig: &config.Config{
+					Sidecar: testSidecarConfig(),
 					Service: &config.ServiceConfig{EvalInitImage: "eval-init-image"},
 				},
 			}
@@ -2784,6 +3059,9 @@ func TestModelAuthCombinations(t *testing.T) {
 			}
 
 			sidecarCfg := cm.Data["sidecar_config.json"]
+			if strings.Contains(sidecarCfg, "use_default_api_key") {
+				t.Error("evaluation adapters must keep explicit credential-reference selection")
+			}
 			if strings.TrimSpace(evaluation.Model.URL) != "" {
 				// adapter URL routes through the sidecar when a model URL is present
 				if strings.Contains(cm.Data["job.json"], "model.example.com") {
@@ -2982,6 +3260,32 @@ func TestModelAuthCombinations(t *testing.T) {
 	}
 }
 
-func (*fakeStorage) UpdateEvaluationJobOCI(_ string, _ *api.OCIProcessingStatus, _ *api.OCIArtifactReference) error {
+func (*fakeStorage) UpdateEvaluationJobOCI(_ string, _ *api.OCIProcessingStatus, _, _ *api.OCIArtifactReference) error {
 	return nil
+}
+
+func TestBuildGenerationJobRejectsMissingOrChangedGuardrailPolicy(t *testing.T) {
+	settings := guardrailstest.Settings()
+	job, err := generation.NewJob("generation-job", "tenant-a", "user-a", api.CollectionGenerationRequest{
+		EvaluationGoal: "Assess safe tool use",
+		Model:          api.ModelRef{URL: "http://model.example/v1", Name: "generator"},
+	}, "runner:v1", loop.DefaultPresets()[loop.EffortStandard], "", 24*time.Hour, time.Now().UTC(),
+		&generation.GuardrailSnapshot{Mode: guardrails.Required, PolicyVersion: settings.Policy.Version})
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider := generation.RuntimeProviderForJob(&job.EvaluationJobConfig)
+	cfg := testJobServiceConfig()
+	if _, err := buildJobConfig(job, provider, &job.Benchmarks[0], 0, cfg, nil); err == nil || !strings.Contains(err.Error(), "no longer match the admitted policy") {
+		t.Fatalf("missing policy returned %v", err)
+	}
+	settings.Policy.Version = "fixture-v2"
+	cfg.Generation = &config.GenerationConfig{Guardrails: settings}
+	if _, err := buildJobConfig(job, provider, &job.Benchmarks[0], 0, cfg, nil); err == nil || !strings.Contains(err.Error(), "no longer match the admitted policy") {
+		t.Fatalf("changed policy returned %v", err)
+	}
+	job.Benchmarks[0].Parameters[generation.ConfigParameter] = "malformed snapshot"
+	if _, err := buildJobConfig(job, provider, &job.Benchmarks[0], 0, cfg, nil); err == nil || !strings.Contains(err.Error(), "snapshot is malformed") {
+		t.Fatalf("malformed snapshot returned %v", err)
+	}
 }
