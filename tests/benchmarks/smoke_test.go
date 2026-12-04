@@ -88,6 +88,10 @@ func TestBenchmarkSmoke(t *testing.T) {
 				if err != nil {
 					t.Fatalf("fixture %s: %v", path, err)
 				}
+				if fixture.SkipReason != "" {
+					skipped.Add(1)
+					t.Skipf("fixture %s is disabled: %s", path, fixture.SkipReason)
+				}
 				configured.Add(1)
 				if fixture.Unbounded && os.Getenv("BENCHMARK_ALLOW_UNBOUNDED") != "1" {
 					t.Fatal("adapter has no sample limit; review fixture notes and set BENCHMARK_ALLOW_UNBOUNDED=1 explicitly")
@@ -185,6 +189,7 @@ type fixture struct {
 	ExperimentName string                       `json:"experiment_name,omitempty"`
 	Unbounded      bool                         `json:"unbounded,omitempty"`
 	Notes          string                       `json:"notes,omitempty"`
+	SkipReason     string                       `json:"skip_reason,omitempty"`
 }
 
 // PathEscape encodes '/' and '%' so IDs cannot create directory traversals.

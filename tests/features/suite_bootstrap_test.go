@@ -427,7 +427,7 @@ func checkModelEndpoint() {
 		InsecureSkipVerify: true, //nolint:gosec
 	}
 	client := &http.Client{
-		Timeout: 10 * time.Second,
+		Timeout:   10 * time.Second,
 		Transport: transport,
 	}
 
@@ -657,6 +657,7 @@ func InitializeScenario(ctx *godog.ScenarioContext) {
 	ctx.Step(`^I set the wait interval to "([^"]*)"$`, tc.iSetWaitIntervalTo)
 	// Other steps
 	ctx.Step(`^fix this step$`, tc.fixThisStep)
+	ctx.Step(`^I skip unless environment variable "([^"]*)" is set$`, tc.skipUnlessEnvSet)
 
 	// MCP-specific steps
 	InitializeMCPSteps(ctx, tc)

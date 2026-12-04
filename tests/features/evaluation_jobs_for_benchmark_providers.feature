@@ -59,7 +59,13 @@ Feature: Evaluation Jobs for Benchmark Providers
     Then the response code should be 204
 
   Scenario: Verifying results returned for Evaluation job - guidellm - group 2
+    # quick_perf_test runs GuideLLM's sweep profile. The pinned 3.6 adapter image
+    # (community-guidellm:v0.7.2 -> guidellm 0.5.3) builds a new worker group for
+    # every sweep stage and fails with "Worker process group startup failed:
+    # error_event is set" (RHAI-15544), so the case is opt-in. Set
+    # GUIDELLM_SWEEP_TEST=1 to run it.
     Given the service is running
+    And I skip unless environment variable "GUIDELLM_SWEEP_TEST" is set
     When I send a POST request to "/api/v1/evaluations/jobs" with body "file:/evaluation_job_guidellm_group2.json"
     Then the response code should be 202
     And the response should contain the value "pending" at path "$.status.state"
