@@ -160,6 +160,45 @@ func TestRagasProfilesRequireEmbeddingEndpoint(t *testing.T) {
 }
 
 // TestInspectSmokeRoles verifies both participants run and scoring uses a separate connection.
+// TestGuidellmFixturesMatchGenerator keeps the reviewed GuideLLM fixtures in
+// sync with the generator: sweep presets must stay parked (skip_reason) and
+// bounded, and every other profile must stay enabled.
+func TestGuidellmFixturesMatchGenerator(t *testing.T) {
+	for _, benchmark := range []string{
+		"sweep", "throughput", "concurrent", "constant", "poisson",
+		"quick_perf_test", "comprehensive_perf_test",
+	} {
+		t.Run(benchmark, func(t *testing.T) {
+			f, err := minimalFixture("guidellm", benchmark)
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile("../testdata/guidellm/" + fileID(benchmark) + ".json")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var actual, expected map[string]any
+			if err := json.Unmarshal(data, &actual); err != nil {
+				t.Fatal(err)
+			}
+			generated, err := json.Marshal(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(generated, &expected); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(actual, expected) {
+				t.Fatalf("checked-in fixture differs from generator:\nchecked-in: %v\ngenerated: %v", actual, expected)
+			}
+			_, parked := f["skip_reason"]
+			if wantParked := f["parameters"].(map[string]any)["profile"] == "sweep"; parked != wantParked {
+				t.Fatalf("skip_reason present = %v; want %v for profile %v", parked, wantParked, f["parameters"].(map[string]any)["profile"])
+			}
+		})
+	}
+}
+
 func TestInspectSmokeRoles(t *testing.T) {
 	for _, benchmark := range []string{"inspect/make-me-pay", "inspect/cyberseceval-2"} {
 		t.Run(benchmark, func(t *testing.T) {
