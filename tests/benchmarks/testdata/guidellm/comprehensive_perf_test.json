@@ -1,12 +1,17 @@
 {
   "parameters": {
+    "backend_kwargs": {
+      "validate_backend": false
+    },
     "cooldown": 0,
     "data": "prompt_tokens=16,output_tokens=8",
-    "max_requests": 1,
-    "max_seconds": 10,
-    "num_examples": 1,
+    "max_requests": 10,
+    "max_seconds": 60,
+    "num_examples": 10,
     "profile": "sweep",
+    "rate": 2,
     "warmup": 0
   },
-  "timeout": "5m"
+  "skip_reason": "GuideLLM sweep presets cannot pass reliably on the pinned 3.6 adapter image (community-guidellm:v0.7.2 -> guidellm 0.5.3): every sweep stage builds a new worker group and reports transient failures as 'Worker process group startup failed: error_event is set' (RHAI-15544). Remove this field once a 3.6 image containing eval-hub-contrib #300 (worker-process cap) and #354 (profile from benchmark id) is pinned.",
+  "timeout": "10m"
 }

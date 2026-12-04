@@ -65,10 +65,16 @@ func TestBenchmarkSmoke(t *testing.T) {
 	}
 	var configured, skipped, submitted atomic.Int64
 	t.Cleanup(func() {
-		t.Logf("benchmarks: configured=%d skipped=%d submitted=%d", configured.Load(), skipped.Load(), submitted.Load())
-		if submitted.Load() == 0 {
-			t.Error("no configured benchmarks were submitted")
+		configuredN, skippedN, submittedN := configured.Load(), skipped.Load(), submitted.Load()
+		t.Logf("benchmarks: configured=%d skipped=%d submitted=%d", configuredN, skippedN, submittedN)
+		reason, skip := smokeOutcome(skippedN, submittedN)
+		if reason == "" {
+			return
 		}
+		if skip {
+			t.Skip(reason)
+		}
+		t.Error(reason)
 	})
 	// A single level of parallel subtests gives one global -parallel bound even
 	// when benchmarks belong to different providers.
@@ -87,6 +93,10 @@ func TestBenchmarkSmoke(t *testing.T) {
 				}
 				if err != nil {
 					t.Fatalf("fixture %s: %v", path, err)
+				}
+				if fixture.SkipReason != "" {
+					skipped.Add(1)
+					t.Skipf("fixture %s is disabled: %s", path, fixture.SkipReason)
 				}
 				configured.Add(1)
 				if fixture.Unbounded && os.Getenv("BENCHMARK_ALLOW_UNBOUNDED") != "1" {
@@ -143,6 +153,42 @@ func TestBenchmarkSmoke(t *testing.T) {
 	}
 }
 
+// smokeOutcome classifies a finished smoke run. Submitting nothing is only a
+// failure when no fixture was skipped either: every selected fixture can be
+// parked with skip_reason or lack a required input, which is a skip.
+func smokeOutcome(skipped, submitted int64) (reason string, skip bool) {
+	if submitted > 0 {
+		return "", false
+	}
+	if skipped > 0 {
+		return "no runnable benchmarks: every selected fixture was skipped", true
+	}
+	return "no configured benchmarks were submitted", false
+}
+
+func TestSmokeOutcome(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		skipped, submitted int64
+		wantReason         string
+		wantSkip           bool
+	}{
+		{"all submitted", 0, 3, "", false},
+		{"submitted and skipped", 2, 3, "", false},
+		{"only parked fixtures", 3, 0, "no runnable benchmarks: every selected fixture was skipped", true},
+		{"single skipped fixture", 1, 0, "no runnable benchmarks: every selected fixture was skipped", true},
+		{"nothing selected", 0, 0, "no configured benchmarks were submitted", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reason, skip := smokeOutcome(tc.skipped, tc.submitted)
+			if reason != tc.wantReason || skip != tc.wantSkip {
+				t.Fatalf("smokeOutcome(skipped=%d, submitted=%d) = (%q, %v), want (%q, %v)",
+					tc.skipped, tc.submitted, reason, skip, tc.wantReason, tc.wantSkip)
+			}
+		})
+	}
+}
+
 // smokeEnv accepts the aliases exported by the Shepard benchmark pipeline.
 // The primary name wins when it is nonempty.
 func smokeEnv(key string) (string, bool) {
@@ -185,6 +231,7 @@ type fixture struct {
 	ExperimentName string                       `json:"experiment_name,omitempty"`
 	Unbounded      bool                         `json:"unbounded,omitempty"`
 	Notes          string                       `json:"notes,omitempty"`
+	SkipReason     string                       `json:"skip_reason,omitempty"`
 }
 
 // PathEscape encodes '/' and '%' so IDs cannot create directory traversals.

@@ -213,7 +213,7 @@ func getMLflowHTTPClient() *http.Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.TLSClientConfig = getMLflowTLSConfig()
 	return &http.Client{
-		Timeout: 60 * time.Second,
+		Timeout:   60 * time.Second,
 		Transport: transport,
 	}
 }

@@ -94,6 +94,11 @@ func generate(providersDir, outputDir string) error {
 	return nil
 }
 
+// guidellmSweepSkipReason parks generated GuideLLM sweep fixtures on this
+// stream, matching the reviewed fixtures under testdata/guidellm. Sweeps cannot
+// pass reliably against the pinned 3.6 adapter image; see RHAI-15544.
+const guidellmSweepSkipReason = "GuideLLM sweep presets cannot pass reliably on the pinned 3.6 adapter image (community-guidellm:v0.7.2 -> guidellm 0.5.3): every sweep stage builds a new worker group and reports transient failures as 'Worker process group startup failed: error_event is set' (RHAI-15544). Remove this field once a 3.6 image containing eval-hub-contrib #300 (worker-process cap) and #354 (profile from benchmark id) is pinned."
+
 func minimalFixture(provider, benchmark string) (map[string]any, error) {
 	p := map[string]any{}
 	f := map[string]any{"parameters": p, "timeout": "5m"}
@@ -144,15 +149,40 @@ func minimalFixture(provider, benchmark string) (map[string]any, error) {
 			p["sdg_model"], p["sdg_api_base"] = "openai/${MODEL_NAME}", "${MODEL_URL}"
 		}
 	case "guidellm":
-		p["num_examples"], p["max_requests"], p["max_seconds"] = 1, 1, 10
+		// GuideLLM applies max_requests/max_seconds per benchmark stage, and the
+		// sweep profile always runs at least two stages. A single-request budget
+		// can leave a stage without any measurement window, which aborts the run
+		// with "Cannot compile GenerativeMetrics"; keep enough requests for each
+		// stage to produce metrics and a small workload so the stage finishes well
+		// inside its deadline.
+		p["num_examples"], p["max_requests"], p["max_seconds"] = 10, 10, 30
 		p["data"], p["warmup"], p["cooldown"] = "prompt_tokens=16,output_tokens=8", 0, 0
+		// The benchmark scenario and catalog check reachability themselves, so
+		// skip GuideLLM's own backend health probe: it runs once per worker
+		// process in every stage and turns a transient probe failure into a
+		// worker process group startup error.
+		p["backend_kwargs"] = map[string]any{"validate_backend": false}
 		// Preserve benchmark identity: do not change all profiles to a serial run.
 		profile := benchmark
 		if profile == "quick_perf_test" || profile == "comprehensive_perf_test" {
 			profile = "sweep"
 		}
 		p["profile"] = profile
-		if profile == "concurrent" || profile == "constant" || profile == "poisson" {
+		switch profile {
+		case "sweep":
+			// For the sweep profile --rate is the sweep size and must be >= 2;
+			// the minimum keeps a run to the synchronous and throughput stages.
+			p["rate"], p["max_seconds"] = 2, 60
+			// A sweep still builds a worker group per stage on the pinned
+			// adapter image, so a newly generated sweep fixture must stay parked
+			// exactly like the reviewed ones under testdata/guidellm, and needs a
+			// deadline that covers both stages.
+			f["skip_reason"], f["timeout"] = guidellmSweepSkipReason, "10m"
+		case "throughput":
+			// ThroughputProfile requires an explicit rate; it is the maximum
+			// concurrency, so 1 keeps the run to a single worker process.
+			p["rate"] = 1
+		case "concurrent", "constant", "poisson":
 			p["rate"] = 1
 		}
 	case "databench", "ifbench", "followbench":
