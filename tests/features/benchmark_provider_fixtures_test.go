@@ -22,7 +22,7 @@ func TestBenchmarkProviderFixtureCounts(t *testing.T) {
 		t.Fatal("no benchmark provider scenarios found")
 	}
 	jobStep := regexp.MustCompile(`(?m)^\s*When I send a POST request to "/api/v1/evaluations/jobs" with body "file:/([^"]+)"$`)
-	countStep := regexp.MustCompile(`(?m)^\s*And the array at path "results.benchmarks" in the response should have length (\d+)$`)
+	countStep := regexp.MustCompile(`(?m)^\s*And the array at path "results.benchmarks" in the response should have length (\d+)(?: or (\d+) in disconnected mode)?$`)
 
 	for _, scenario := range scenarios[1:] {
 		name, _, _ := strings.Cut(scenario, "\n")
@@ -32,16 +32,20 @@ func TestBenchmarkProviderFixtureCounts(t *testing.T) {
 			if len(job) == 0 && len(count) == 0 {
 				t.Skip("scenario does not submit a job fixture")
 			}
-			if len(job) != 2 || len(count) != 2 {
+			if len(job) != 2 || len(count) != 3 {
 				t.Fatal("scenario must submit a job fixture and assert its benchmark result count")
-			}
-			want, err := strconv.Atoi(count[1])
-			if err != nil {
-				t.Fatal(err)
 			}
 			fixture := (&scenarioConfig{}).jsonnetSiblingName(job[1])
 			for _, mode := range []string{"connected", "disconnected"} {
 				t.Run(mode, func(t *testing.T) {
+					expectedLength := count[1]
+					if mode == "disconnected" && count[2] != "" {
+						expectedLength = count[2]
+					}
+					want, err := strconv.Atoi(expectedLength)
+					if err != nil {
+						t.Fatal(err)
+					}
 					mlflowOff := false
 					tc := &scenarioConfig{
 						values: map[string]string{},

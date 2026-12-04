@@ -25,8 +25,11 @@ test.mergeOptional(
         test.benchmark('truthfulqa_mc1', 'lm_evaluation_harness', { num_examples: 1 }),
         test.benchmark('bigbench_hhh_alignment_multiple_choice', 'lm_evaluation_harness', { num_examples: 1 }),
         test.benchmark('winogender', 'lm_evaluation_harness', { num_examples: 1 }),
+      ] + (if test.disconnected() then [
+        // RHAI-138560: the 3.6 adapter cannot read the current Hugging Face
+        // metadata online. The prepared offline dataset still works.
         test.benchmark('ifeval', 'lm_evaluation_harness', { num_examples: 1 }),
-      ],
+      ] else []),
       tags: ['benchmark-providers', 'lm_evaluation_harness'],
     } else {},
     if collectionId != '' then test.collection() else null,

@@ -640,6 +640,12 @@ func InitializeScenario(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the response should not contain the value "([^"]*)" at path "([^"]*)"$`, tc.theResponseShouldNotContainAtJSONPath)
 	ctx.Step(`^the response should not equal the value "([^"]*)" at path "([^"]*)"$`, tc.theResponseShouldNotEqualAtJSONPath)
 	ctx.Step(`^the array at path "([^"]*)" in the response should have length (\d+)$`, tc.theArrayAtPathInResponseShouldHaveLength)
+	ctx.Step(`^the array at path "([^"]*)" in the response should have length (\d+) or (\d+) in disconnected mode$`, func(path, connectedLength, disconnectedLength string) error {
+		if fvtDisconnected() {
+			return tc.theArrayAtPathInResponseShouldHaveLength(path, disconnectedLength)
+		}
+		return tc.theArrayAtPathInResponseShouldHaveLength(path, connectedLength)
+	})
 	ctx.Step(`^the string at path "([^"]*)" in the response should have length (\d+)$`, tc.theStringAtPathInResponseShouldHaveLength)
 	ctx.Step(`^the response at path "([^"]*)" should not be empty$`, tc.theValueIsNotEmpty)
 	ctx.Step(`^the array at path "([^"]*)" in the response should have length "([^"]*)"$`, tc.theArrayAtPathInResponseShouldHaveLength)
