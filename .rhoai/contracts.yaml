@@ -3,14 +3,14 @@ kind: ContractSet
 metadata:
   name: eval-hub
 spec:
-  # Repository default baseline: the merge commit of opendatahub-io/eval-hub #257.
+  # Repository default baseline: the action timing change from eval-hub/eval-hub #1378.
   # Reason: accept the collection generation API changes from eval-hub/eval-hub
   # #1378, which added last_completed_action values and replaced action summary
   # with started_at and duration_ms.
   # Tracking: https://github.com/opendatahub-io/eval-hub/pull/257
   # Moving this forward needs approval from someone other than the author.
   baseline:
-    refs: ["9bb2b7637b4d6ec125c971e26c9b4fd217e29ef4"]
+    refs: ["28a56e4011708a310c84fd4df0f5e2e7cc64beb2"]
 
   contracts:
     # Public API: what the service serves at /openapi.yaml and what its
