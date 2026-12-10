@@ -28,11 +28,10 @@ jobs:
     with:
       contract-set: .rhoai/contracts.yaml
       contract-id: ${{ matrix.contract-id }}
-      # The commit the RHOAI 3.7 EA1 release was based on: the newest commit shared
-      # with red-hat-data-services/eval-hub on rhoai-3.7-ea.1, from
-      # `release_baseline.py resolve --release 3.7-ea.1`. Keep both jobs in step
-      # with spec.baseline.refs. Never a branch, tag or HEAD.
-      baseline-refs: a4d7016d188df2751236896b4da68da7ef173567
+      # Action timing change from eval-hub/eval-hub #1378.
+      # Keep both jobs in step with spec.baseline.refs in .rhoai/contracts.yaml.
+      # Use the full commit SHA. Never use a branch, tag, or HEAD.
+      baseline-refs: 28a56e4011708a310c84fd4df0f5e2e7cc64beb2
       oasdiff-version: "1.33.0"
       yq-version: "4.45.1"
       mode: enforce
@@ -42,6 +41,6 @@ jobs:
     with:
       contract-set: .rhoai/contracts.yaml
       # Passed so coverage can flag a per-contract baseline that loosens this default.
-      baseline-refs: a4d7016d188df2751236896b4da68da7ef173567
+      baseline-refs: 28a56e4011708a310c84fd4df0f5e2e7cc64beb2
       yq-version: "4.45.1"
       mode: enforce
