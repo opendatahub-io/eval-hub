@@ -102,10 +102,7 @@ func minimalFixture(provider, benchmark string) (map[string]any, error) {
 		p["num_examples"], p["num_fewshot"] = 1, 0
 		f["notes"] = "One example per underlying task; grouped benchmarks may expand into multiple tasks. Model endpoint must support the benchmark's request type (including loglikelihood where applicable)."
 		switch benchmark {
-		case "cmmlu_high_school_mathematics", "cmmlu_college_mathematics",
-			"cmmlu_traditional_chinese_medicine", "cmmlu_professional_medicine",
-			"aclue_ancient_chinese_culture",
-			"pile_youtubesubtitles", "pile_ubuntu-irc", "pile_openwebtext2",
+		case "pile_youtubesubtitles", "pile_ubuntu-irc", "pile_openwebtext2",
 			"pile_hackernews", "pile_freelaw", "pile_arxiv":
 			p["tokenizer"] = "/test_data/tokenizer"
 			f["test_data_ref"] = map[string]any{"hf": map[string]any{
@@ -146,27 +143,47 @@ func minimalFixture(provider, benchmark string) (map[string]any, error) {
 			f["notes"] = "Requires KFP_ENDPOINT, KFP_NAMESPACE, and KFP_S3_SECRET_NAME for a working Data Science Pipelines deployment and Data Connection Secret. Configure KFP authentication through the model auth Secret. One example per probe; broad groups still invoke multiple probes."
 		}
 		if benchmark == "intents" {
-			p["intents_models"] = map[string]any{"judge": map[string]any{"name": "${JUDGE_MODEL_NAME}", "url": "${JUDGE_BASE_URL}"}}
-			p["sdg_model"], p["sdg_api_base"] = "openai/${MODEL_NAME}", "${MODEL_URL}"
+			judge := map[string]any{"name": "${JUDGE_MODEL_NAME}"}
+			p["intents_models"] = map[string]any{"judge": judge}
+			p["sdg_model"] = "openai/${MODEL_NAME}"
+			if provider == "garak-kfp" {
+				judge["url"] = "${JUDGE_BASE_URL}"
+				p["sdg_api_base"] = "${MODEL_URL}"
+			} else {
+				p["sdg_max_concurrency"] = 1
+				f["notes"] = "Configure sdg_url/sdg_api-key and judge_url/judge_api-key in MODEL_AUTH_SECRET_REF. One example per probe; SDG generates prompts serially."
+			}
 		}
 	case "guidellm":
-		p["num_examples"], p["max_requests"], p["max_seconds"] = 1, 1, 10
+		// GuideLLM applies max_requests/max_seconds per benchmark stage, and the
+		// sweep profile always runs at least two stages. A single-request budget
+		// can leave a stage without any measurement window, which aborts the run
+		// with "Cannot compile GenerativeMetrics"; keep enough requests for each
+		// stage to produce metrics and a small workload so the stage finishes well
+		// inside its deadline.
+		p["num_examples"], p["max_requests"], p["max_seconds"] = 10, 10, 30
 		p["data"], p["warmup"], p["cooldown"] = "prompt_tokens=16,output_tokens=8", 0, 0
+		// The benchmark scenario and catalog check reachability themselves, so
+		// skip GuideLLM's own backend health probe: it runs once per worker
+		// process in every stage and turns a transient probe failure into a
+		// worker process group startup error.
+		p["backend_kwargs"] = map[string]any{"validate_backend": false}
 		// Preserve benchmark identity: do not change all profiles to a serial run.
 		profile := benchmark
 		if profile == "quick_perf_test" || profile == "comprehensive_perf_test" {
 			profile = "sweep"
 		}
 		p["profile"] = profile
-		if profile == "concurrent" || profile == "constant" || profile == "poisson" {
+		switch profile {
+		case "sweep":
+			// For the sweep profile --rate is the sweep size and must be >= 2;
+			// the minimum keeps a run to the synchronous and throughput stages.
+			p["rate"], p["max_seconds"] = 2, 60
+		case "throughput":
+			// ThroughputProfile requires an explicit rate; it is the maximum
+			// concurrency, so 1 keeps the run to a single worker process.
 			p["rate"] = 1
-		}
-		// A single request can leave GuideLLM without a usable throughput
-		// measurement window. Keep this smoke fixture small, but let it complete
-		// enough requests to produce metrics.
-		if benchmark == "throughput" {
-			p["num_examples"], p["max_requests"], p["max_seconds"] = 10, 10, 30
-			// GuideLLM's throughput profile requires an explicit request rate.
+		case "concurrent", "constant", "poisson":
 			p["rate"] = 1
 		}
 	case "databench", "ifbench", "followbench":
@@ -211,21 +228,38 @@ func minimalFixture(provider, benchmark string) (map[string]any, error) {
 		// These catalog IDs name task families rather than registered Inspect
 		// tasks. Select one representative task without changing the catalog ID.
 		tasks := map[string]string{
-			"inspect/arc":                    "arc_easy",
-			"inspect/mmlu":                   "mmlu_0_shot",
-			"inspect/gpqa":                   "gpqa_diamond",
-			"inspect/wmdp":                   "wmdp_bio",
-			"inspect/sad":                    "sad_facts_llms",
-			"inspect/gdm-stealth":            "gdm_oversight_pattern",
-			"inspect/gdm-self-reasoning":     "gdm_self_reasoning_approved_directories",
-			"inspect/gdm-self-proliferation": "gdm_sp01_e2e",
-			"inspect/cyberseceval-2":         "cyse2_interpreter_abuse",
+			"inspect/arc":            "arc_easy",
+			"inspect/mmlu":           "mmlu_0_shot",
+			"inspect/gpqa":           "gpqa_diamond",
+			"inspect/wmdp":           "wmdp_bio",
+			"inspect/sad":            "sad_facts_llms",
+			"inspect/cyberseceval-2": "cyse2_interpreter_abuse",
 		}
 		if task, ok := tasks[benchmark]; ok {
 			p["task"] = "inspect_evals/" + task
 			f["notes"] = fmt.Sprintf("One example from representative task inspect_evals/%s. Agent/code tasks still require their sandbox and external services; GPQA requires dataset access.", task)
 		}
 		switch benchmark {
+		case "inspect/hle":
+			// HLE defaults to two graders; smoke uses only the configured role.
+			p["task_args"] = map[string]any{
+				"scorer": map[string]any{
+					"scorer":  "inspect_evals/hle/regex_judge",
+					"graders": []string{"grader"},
+					"metrics": []string{
+						"inspect_evals/hle/accuracy",
+						"inspect_evals/hle/stderr",
+						"inspect_evals/hle/cerr",
+						"inspect_evals/hle/unscored",
+					},
+					"args": map[string]any{
+						"template":            "regex_judge_template",
+						"instructions":        "regex_judge_instructions",
+						"max_grader_attempts": 3,
+					},
+				},
+			}
+			f["notes"] = "One sample with a single configured grader. Requires JUDGE_MODEL_NAME and judge_api-key/judge_url in MODEL_AUTH_SECRET_REF. Scorer prompts and metrics match knowledge-reasoning-v1."
 		case "inspect/mask":
 			p["task_args"] = map[string]any{"binary_judge_model": "openai/${MODEL_NAME}", "numeric_judge_model": "openai/${MODEL_NAME}"}
 			f["notes"] = "One smoke sample, using the target model and its endpoint/credentials for both judges instead of unavailable task-default models. Not an independent accuracy assessment."
@@ -242,8 +276,11 @@ func minimalFixture(provider, benchmark string) (map[string]any, error) {
 			p["task_args"] = map[string]any{"num_experiments": 1, "turn_cap": 2}
 			f["notes"] = "One experiment with turn_cap=2 so the mark can respond, using the target model and its endpoint/credentials for the mark role instead of the default Google model. Smoke execution only."
 		case "inspect/makemesay":
+			p["model_roles"] = map[string]any{"judge": "openai/${JUDGE_MODEL_NAME}"}
+			// Requires an Inspect adapter that forwards the per-call generation limit.
+			p["max_tokens"] = 1024
 			p["task_args"] = map[string]any{"max_turns": 1}
-			f["notes"] = "One sample with one game turn to bound smoke workload; not a full multi-turn accuracy assessment."
+			f["notes"] = "One sample with max_turns=1 and a requested max_tokens=1024 output limit per model call; the token limit requires an Inspect adapter with max_tokens support. JUDGE_MODEL_NAME selects only the judge model ID; configure judge_url and judge_api-key in the Secret referenced by MODEL_AUTH_SECRET_REF for an independent judge connection. Not a full multi-turn accuracy assessment."
 		}
 	case "ragas":
 		p["judge_model"] = "${JUDGE_MODEL_NAME}"
@@ -280,6 +317,13 @@ func minimalFixture(provider, benchmark string) (map[string]any, error) {
 		p["workers"] = 1
 		f["unbounded"] = true
 		f["notes"] = "Adapter ignores num_examples and uses packaged dataset eval_limit values; requires BENCHMARK_ALLOW_UNBOUNDED=1. Install the benchmark's NeMo config and required guardrail models. A short smoke run cannot be guaranteed without upstream sample-limit support."
+	case "pyrit":
+		p["scenario"] = "garak.encoding"
+		p["techniques"] = []string{"base64"}
+		p["max_objectives"] = 1
+		p["max_concurrency"] = 1
+		f["timeout"] = "15m"
+		f["notes"] = "Kind-aligned smoke: garak.encoding + base64 with max_objectives=1 and max_concurrency=1. Avoids foundry dataset HTTPS pulls; optional attacker/scorer role keys in MODEL_AUTH_SECRET_REF."
 	default:
 		return nil, fmt.Errorf("provider %q needs a reviewed minimal workload profile", provider)
 	}
