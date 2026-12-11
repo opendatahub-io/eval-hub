@@ -1,5 +1,5 @@
-.PHONY: help autoupdate-precommit pre-commit clean build build-coverage build-service build-init build-sidecar build-mcp build-all-platforms cross-compile-mcp build-all-platforms-mcp cross-compile-sidecar build-all-platforms-sidecar start-service stop-service start-sidecar stop-sidecar lint golangci-lint validate-configs test test-e2e test-fuzz test-fvt-server test-fvt-server-local test-fvt-server-local-mlflow test-all test-coverage test-fvt-coverage test-fvt-server-coverage test-all-coverage install-deps update-deps get-deps fmt vet generate-public-docs verify-api-docs generate-ignore-file documentation check-unused-components docker-image-local docker-mcp-version test-mcp-build-all test-mcp-binary-info test-mcp-binary-naming test-mcp-version test-mcp-no-runtime-deps test-mcp-container-build test-mcp-container-http test-mcp-checksums test-mcp-formula-syntax test-mcp-native-smoke test-mcp-brew-install test-mcp-brew-test test-mcp-brew-uninstall test-mcp-cross-platform test-mcp-fvt test-mcp-e2e test-mcp test-mcp-vscode test-help clean-mcp-wheels build-mcp-wheel build-all-mcp-wheels show-local-api-docs doc-build clean-container-storage clean-container-storage-help
-.PHONY: help autoupdate-precommit pre-commit clean build build-coverage build-service build-init build-sidecar build-mcp build-all-platforms cross-compile-mcp build-all-platforms-mcp cross-compile-sidecar build-all-platforms-sidecar start-service stop-service start-sidecar stop-sidecar lint golangci-lint govulncheck validate-configs test test-fuzz test-fvt-server test-fvt-server-local test-fvt-server-local-mlflow test-all test-coverage test-fvt-coverage test-fvt-server-coverage test-all-coverage install-deps update-deps get-deps fmt vet generate-public-docs verify-api-docs generate-ignore-file documentation check-unused-components docker-image-local docker-mcp-version test-mcp-build-all test-mcp-binary-info test-mcp-binary-naming test-mcp-version test-mcp-no-runtime-deps test-mcp-container-build test-mcp-container-http test-mcp-checksums test-mcp-formula-syntax test-mcp-native-smoke test-mcp-brew-install test-mcp-brew-test test-mcp-brew-uninstall test-mcp-cross-platform test-mcp-fvt test-mcp-e2e test-mcp test-mcp-vscode test-help clean-mcp-wheels build-mcp-wheel build-all-mcp-wheels show-local-api-docs doc-build clean-container-storage clean-container-storage-help
+.PHONY: help autoupdate-precommit pre-commit clean build build-coverage build-service build-init build-sidecar build-mcp build-generation-worker build-all-platforms cross-compile-mcp build-all-platforms-mcp cross-compile-sidecar build-all-platforms-sidecar start-service stop-service start-sidecar stop-sidecar lint golangci-lint validate-configs test test-e2e test-fuzz test-fvt-server test-fvt-server-local test-fvt-server-local-mlflow test-all test-coverage test-fvt-coverage test-fvt-server-coverage test-all-coverage test-race test-fvt-race test-all-race install-deps update-deps get-deps fmt vet generate-public-docs verify-api-docs generate-ignore-file documentation check-unused-components docker-image-local docker-mcp-version test-mcp-build-all test-mcp-binary-info test-mcp-binary-naming test-mcp-version test-mcp-no-runtime-deps test-mcp-container-build test-mcp-container-http test-mcp-checksums test-mcp-formula-syntax test-mcp-native-smoke test-mcp-brew-install test-mcp-brew-test test-mcp-brew-uninstall test-mcp-cross-platform test-mcp-fvt test-mcp-e2e test-mcp test-mcp-vscode test-help clean-mcp-wheels build-mcp-wheel build-all-mcp-wheels show-local-api-docs doc-build clean-container-storage clean-container-storage-help
+.PHONY: help autoupdate-precommit pre-commit clean build build-coverage build-service build-init build-sidecar build-mcp build-all-platforms cross-compile-mcp build-all-platforms-mcp cross-compile-sidecar build-all-platforms-sidecar start-service stop-service start-sidecar stop-sidecar lint golangci-lint govulncheck validate-configs test test-fuzz test-fvt-server test-fvt-server-local test-fvt-server-local-mlflow test-all test-coverage test-fvt-coverage test-fvt-server-coverage test-all-coverage test-race test-fvt-race test-all-race install-deps update-deps get-deps fmt vet generate-public-docs verify-api-docs generate-ignore-file documentation check-unused-components docker-image-local docker-mcp-version test-mcp-build-all test-mcp-binary-info test-mcp-binary-naming test-mcp-version test-mcp-no-runtime-deps test-mcp-container-build test-mcp-container-http test-mcp-checksums test-mcp-formula-syntax test-mcp-native-smoke test-mcp-brew-install test-mcp-brew-test test-mcp-brew-uninstall test-mcp-cross-platform test-mcp-fvt test-mcp-e2e test-mcp test-mcp-vscode test-help clean-mcp-wheels build-mcp-wheel build-all-mcp-wheels show-local-api-docs doc-build clean-container-storage clean-container-storage-help
 
 GOPATH := $(shell go env GOPATH)
 # Honour a configured GOBIN, falling back to GOPATH/bin when it is unset, so
@@ -28,6 +28,8 @@ SIDECAR_BINARY_NAME = eval-runtime-sidecar
 SIDECAR_CMD_PATH = ./cmd/eval_runtime_sidecar
 MCP_BINARY_NAME = evalhub-mcp
 MCP_CMD_PATH = ./cmd/evalhub_mcp
+GENERATION_WORKER_BINARY_NAME = eval-generation-worker
+GENERATION_WORKER_CMD_PATH = ./cmd/eval_generation_worker
 BIN_DIR = bin
 PORT ?= 8080
 
@@ -92,6 +94,29 @@ AIRGAP ?= false
 # Keep the default lightweight for local deployments. Use ADAPTERS=all when
 # you explicitly want the full curated-adapter image set.
 ADAPTERS ?= followbench
+# Supply a prebuilt image for a selected adapter instead of building it from
+# source, for example
+#   make dev-deploy ADAPTERS=inspect \
+#     ADAPTER_IMAGES='inspect=quay.io/evalhub/community-inspect@sha256:...'
+# The image is pulled into the container runtime (unless SKIP_BUILD=true, which
+# requires it locally) and re-tagged into the kind-local registry, so provider
+# ConfigMaps, the recorded manifest, and the e2e image checks are unchanged. An
+# adapter supplied this way needs no source checkout.
+#
+# ADAPTERS alone decides what dev-deploy builds and publishes. An adapter is
+# built natively from source only while it stays in ADAPTERS and is left out of
+# ADAPTER_IMAGES, so keep it selected and omit it from ADAPTER_IMAGES rather than
+# dropping it from ADAPTERS: an adapter that is not selected is neither built nor
+# published, and its provider keeps the operator-packaged image.
+ADAPTER_IMAGES ?=
+# Platform to pull ADAPTER_IMAGES for, for example linux/amd64. The curated
+# community images are published for linux/amd64 only, so an arm64 machine needs
+#   make dev-deploy ADAPTERS=all ADAPTER_IMAGES="$(make adapter-images)" \
+#     ADAPTER_IMAGES_PLATFORM=linux/amd64
+# with qemu-user-static in the podman machine; the adapter Pods then run under
+# emulation and are much slower. It applies only to adapters in ADAPTER_IMAGES,
+# and without it a prebuilt image must match the node platform (the host's).
+ADAPTER_IMAGES_PLATFORM ?=
 EVALHUB_HOST_PORT ?= 18443
 EVALHUB_NODE_PORT ?= 30443
 EVALHUB_HOST_BIND_ADDRESS ?= 127.0.0.1
@@ -111,6 +136,12 @@ EVALHUB_KUBECONFIG_FILE ?=
 #
 # ADAPTERS=all builds all six curated adapter images. The default builds only
 # FollowBench. Narrow ADAPTERS (comma-separated) to build the adapters you need.
+# ADAPTER_IMAGES supplies a prebuilt image for a selected adapter, which then
+# needs no source checkout; an adapter that is selected but not overridden keeps
+# the requirement listed above, because keeping it in ADAPTERS and out of
+# ADAPTER_IMAGES is the native source build. An adapter absent from ADAPTERS is
+# neither built nor published by dev-deploy, and its provider keeps the
+# operator-packaged image.
 # Nothing is cloned automatically; the
 # lm-evaluation-harness checkout is the fork at
 # https://github.com/opendatahub-io/lm-evaluation-harness.git, checked out on
@@ -123,6 +154,8 @@ CONTAINER_RUNTIME ?=
 dev-deploy: ## Build and deploy the local EvalHub stack to podman/Docker-backed kind (optional air-gap mode)
 	@KIND_CLUSTER_NAME="$(KIND_CLUSTER_NAME)" IMAGE_TAG="$(IMAGE_TAG)" \
 		SKIP_BUILD="$(SKIP_BUILD)" AIRGAP="$(AIRGAP)" ADAPTERS="$(ADAPTERS)" \
+		ADAPTER_IMAGES="$(ADAPTER_IMAGES)" \
+		ADAPTER_IMAGES_PLATFORM="$(ADAPTER_IMAGES_PLATFORM)" \
 		CONTAINER_RUNTIME="$(CONTAINER_RUNTIME)" \
 		EVALHUB_HOST_PORT="$(EVALHUB_HOST_PORT)" EVALHUB_NODE_PORT="$(EVALHUB_NODE_PORT)" \
 		EVALHUB_HOST_BIND_ADDRESS="$(EVALHUB_HOST_BIND_ADDRESS)" \
@@ -130,6 +163,74 @@ dev-deploy: ## Build and deploy the local EvalHub stack to podman/Docker-backed 
 
 dev-deploy-help: ## Show dev-deploy inputs and usage
 	@bash scripts/dev-deploy.sh --help
+
+# Echo the ADAPTER_IMAGES value for the selected adapters, using the image
+# reference each provider declares in config/providers (for the curated set:
+# quay.io/evalhub/community-<adapter>:latest, and the pinned
+# quay.io/opendatahub/ta-lmes-job tag for lm-evaluation-harness). Substitute the
+# output directly:
+#
+#   make dev-deploy ADAPTERS=all ADAPTER_IMAGES="$(make adapter-images)"
+#   make test-benchmarks-kind ADAPTER_IMAGES="$(make adapter-images)"
+#
+# The tags are copied as declared, so `latest` stays a floating tag in the
+# output. dev-deploy pulls a supplied image only when the container runtime does
+# not already have that reference, so a cached tag — `latest` included — is
+# reused as-is instead of being refreshed from the registry. No network access,
+# container runtime, or cluster is needed. ADAPTERS behaves as it does for
+# dev-deploy, but this target defaults to the whole curated set: naming one
+# adapter is the exception here.
+ADAPTER_IMAGES_SELECTION ?= $(if $(filter command line environment,$(origin ADAPTERS)),$(ADAPTERS),all)
+
+.PHONY: adapter-images adapter-images-help
+adapter-images: ## Echo ADAPTER_IMAGES from the image references the provider configs declare
+	@ADAPTERS="$(ADAPTER_IMAGES_SELECTION)" bash scripts/adapter-images.sh
+
+adapter-images-help: ## Show the adapter-images inputs and usage
+	@bash scripts/adapter-images.sh --help
+
+# Build the curated adapter images for this machine's own architecture and push
+# them to a registry the caller owns. The published community images are
+# linux/amd64 only, so on an Apple silicon machine dev-deploy can only run them
+# under qemu-user-static: slow, and fatal for the Inspect and LM Evaluation
+# Harness images, which abort their Python subprocesses with
+# "qemu: uncaught target signal 11 (Segmentation fault)". Pushing arm64 builds
+# instead lets the kind nodes run the adapters natively:
+#
+#   podman login quay.io
+#   make adapter-images-push ADAPTER_IMAGE_REGISTRY=quay.io/<your-user>
+#
+# The target prints the ADAPTER_IMAGES value for the images it pushed; pass that
+# (not the printed references of a published registry) to a deployment or a
+# benchmark sweep:
+#
+#   make test-benchmarks-kind ADAPTERS=all \
+#     ADAPTER_IMAGES='inspect=quay.io/<your-user>/community-inspect:latest,...'
+#
+# SKIP_BUILD=true also reuses the EvalHub and operator images, so add it only to
+# a run whose core images a previous dev-deploy already built.
+#
+# ADAPTER_IMAGE_REGISTRY defaults to quay.io/<the account the container runtime
+# is logged in to>, and ADAPTER_IMAGE_TAG to latest; pin the tag for a run you
+# need to reproduce. The build uses the architecture the runtime reports, so a
+# `podman machine --arch amd64` VM still builds amd64. Reusing a tag leaves the
+# kind nodes and the runtime with the image they cached, which dev-deploy does
+# not refresh — push a new tag rather than re-push latest.
+ADAPTER_IMAGE_REGISTRY ?=
+ADAPTER_IMAGE_TAG ?= latest
+
+.PHONY: adapter-images-push adapter-images-push-help
+adapter-images-push: ## Build the adapter images for this machine's architecture and push them to ADAPTER_IMAGE_REGISTRY
+	@ADAPTERS="$(ADAPTER_IMAGES_SELECTION)" \
+		ADAPTER_IMAGE_REGISTRY="$(ADAPTER_IMAGE_REGISTRY)" \
+		ADAPTER_IMAGE_TAG="$(ADAPTER_IMAGE_TAG)" \
+		CONTAINER_RUNTIME="$(CONTAINER_RUNTIME)" \
+		DEV_REPO_PARENT_PATHS="$(DEV_REPO_PARENT_PATHS)" \
+		bash scripts/build-adapter-images.sh
+
+adapter-images-push-help: ## Show the adapter-images-push inputs and usage
+	@bash scripts/build-adapter-images.sh --help
+
 
 DELETE_CLUSTER ?= false
 
@@ -210,17 +311,22 @@ build-init: $(BIN_DIR) ## Build the eval-runtime-init binary only
 	@go build -race -ldflags "${LDFLAGS}" -o $(BIN_DIR)/$(INIT_BINARY_NAME) $(INIT_CMD_PATH)
 	@echo "Build complete: $(BIN_DIR)/$(INIT_BINARY_NAME)"
 
-build: build-service build-init build-sidecar build-mcp ## Build the binaries
+build-generation-worker: $(BIN_DIR) ## Build the collection-generation worker binary
+	@echo "Building $(GENERATION_WORKER_BINARY_NAME) with ${LDFLAGS}"
+	@go build -race -ldflags "${LDFLAGS}" -o $(BIN_DIR)/$(GENERATION_WORKER_BINARY_NAME) $(GENERATION_WORKER_CMD_PATH)
+	@echo "Build complete: $(BIN_DIR)/$(GENERATION_WORKER_BINARY_NAME)"
+
+build: build-service build-init build-sidecar build-mcp build-generation-worker ## Build the binaries
 
 build-coverage: $(BIN_DIR) ## Build the binaries with coverage
-	@echo "Building $(BINARY_NAME)-cov with -cover -covermode=atomic -ldflags ${LDFLAGS} "
-	@go build -race -cover -covermode=atomic -coverpkg=./... -ldflags "${LDFLAGS}" -o $(BIN_DIR)/$(BINARY_NAME)-cov $(CMD_PATH)
+	@echo "Building $(BINARY_NAME)-cov with $(RACE_FLAGS) -cover -covermode=atomic -ldflags ${LDFLAGS} "
+	@go build $(RACE_FLAGS) -cover -covermode=atomic -coverpkg=./... -ldflags "${LDFLAGS}" -o $(BIN_DIR)/$(BINARY_NAME)-cov $(CMD_PATH)
 	@echo "Build complete: $(BIN_DIR)/$(BINARY_NAME)-cov"
 	@echo "Building $(INIT_BINARY_NAME)-cov with -cover -covermode=atomic -ldflags ${LDFLAGS} "
-	@go build -race -cover -covermode=atomic -coverpkg=./... -ldflags "${LDFLAGS}" -o $(BIN_DIR)/$(INIT_BINARY_NAME)-cov $(INIT_CMD_PATH)
+	@go build -cover -covermode=atomic -coverpkg=./... -ldflags "${LDFLAGS}" -o $(BIN_DIR)/$(INIT_BINARY_NAME)-cov $(INIT_CMD_PATH)
 	@echo "Build complete: $(BIN_DIR)/$(INIT_BINARY_NAME)-cov"
 	@echo "Building $(SIDECAR_BINARY_NAME)-cov with -cover -covermode=atomic -ldflags ${LDFLAGS} "
-	@go build -race -cover -covermode=atomic -coverpkg=./... -ldflags "${LDFLAGS}" -o $(BIN_DIR)/$(SIDECAR_BINARY_NAME)-cov $(SIDECAR_CMD_PATH)
+	@go build -cover -covermode=atomic -coverpkg=./... -ldflags "${LDFLAGS}" -o $(BIN_DIR)/$(SIDECAR_BINARY_NAME)-cov $(SIDECAR_CMD_PATH)
 	@echo "Build complete: $(BIN_DIR)/$(SIDECAR_BINARY_NAME)-cov"
 
 SERVER_PID_FILE ?= $(BIN_DIR)/pid
@@ -293,12 +399,12 @@ start-inspector-mcp:
 
 lint: vet golangci-lint ## Lint the code (go vet + golangci-lint)
 
-# Pinned for the Go toolchain declared in go.mod, currently go 1.27.3: v2.15.0
+# Pinned for the Go toolchain declared in go.mod, currently go 1.27.4: v2.15.0
 # bundles golang.org/x/tools v0.52.0, which understands Go 1.27 export data
 # (version 5). v2.12.2 and v2.13.x predate that support and fail under
-# GOTOOLCHAIN=go1.27.3 with "cannot decode ... export data version 5 is greater
+# GOTOOLCHAIN=go1.27.4 with "cannot decode ... export data version 5 is greater
 # than maximum supported version 4"; v2.14.0 is the oldest release that works, so
-# this pin must not be downgraded below v2.14.0 while go.mod targets go 1.27.3.
+# this pin must not be downgraded below v2.14.0 while go.mod targets go 1.27.4.
 # Keep in sync with .github/workflows/golangci-lint.yml (see AGENTS.md -> Code
 # Quality): bump both when go.mod or this version changes.
 GOLANGCI_LINT_VERSION ?= v2.15.0
@@ -327,10 +433,10 @@ $(GOLANGCI_LINT):
 	@echo "Installing golangci-lint $(GOLANGCI_LINT_VERSION) with $(GO_TOOLCHAIN) into $(dir $(GOLANGCI_LINT))..."
 	GOBIN='$(dir $(GOLANGCI_LINT))' GOTOOLCHAIN=$(GO_TOOLCHAIN) go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
 
-# Pinned for the Go toolchain declared in go.mod, currently go 1.27.3: v1.9.0
+# Pinned for the Go toolchain declared in go.mod, currently go 1.27.4: v1.9.0
 # bundles golang.org/x/tools v0.52.0. v1.1.4 (x/tools v0.29.0) panics in the SSA
 # builder with `panic: unexpected expr: *ast.KeyValueExpr` while analysing the
-# linux-tagged standard-library sources under go1.27.3, so it fails on the Linux
+# linux-tagged standard-library sources under go1.27.4, so it fails on the Linux
 # CI runner even though it can pass on macOS with the same binary. Like
 # golangci-lint this tool parses the standard library, so the pin must move with
 # go.mod (see AGENTS.md -> Code Quality).
@@ -395,9 +501,13 @@ FUZZTIME ?= 10000x
 # GitHub release, with and without workspaces), which cold-cache can take longer
 # than a few minutes, so the unit-test budget is deliberately generous.
 GO_TEST_TIMEOUT ?= 30m
+# Race detector flag for tests and coverage builds. CI can override to disable
+# race+coverage multiplicative overhead (e.g. RACE_FLAGS= for coverage-only jobs).
+RACE_FLAGS ?= -race
 # The full disconnected curated-collection suite stages four adapter bundles
-# and submits benchmark jobs serially; allow enough time for all 24 smoke cases.
+# and submits benchmark jobs serially; allow enough time for all 23 smoke cases.
 E2E_TEST_TIMEOUT ?= 480m
+E2E_GENERATION_TIMEOUT ?= 30m
 # Packages that define Fuzz* tests. Keep in sync when adding new fuzz targets.
 FUZZ_PACKAGES ?= ./internal/eval_hub/runtimes/k8s ./pkg/ociclient ./pkg/mlflowclient ./pkg/api ./internal/eval_hub/handlers ./internal/eval_hub/storage/sql/shared ./internal/eval_hub/config ./internal/eval_runtime_sidecar/handlers ./internal/eval_runtime_sidecar/proxy ./internal/evalhub_mcp/server ./internal/safefile ./cmd/eval_runtime_init
 
@@ -411,6 +521,14 @@ test: ## Run unit tests (including fuzz seed corpora and a short fuzzing pass)
 
 test-e2e: ## Auto-discover and run applicable end-to-end tests against the current Kubernetes context
 	@go test -v -count=1 -timeout=$(E2E_TEST_TIMEOUT) ./tests/e2e/...
+
+.PHONY: test-e2e-generation
+test-e2e-generation: ## Run collection-generation tests against the deployed Kind profile
+	@EVALHUB_GENERATION_E2E=true KIND_CLUSTER_NAME="$(KIND_CLUSTER_NAME)" \
+		EVALHUB_KUBECONFIG_FILE="$(EVALHUB_KUBECONFIG_FILE)" \
+		go test -v -count=1 -timeout=$(E2E_GENERATION_TIMEOUT) ./tests/e2e -run '^TestCollectionGenerationKind$$'
+	@go test -v -count=1 ./internal/eval_hub/server ./internal/eval_hub/generation/worker ./internal/guardrails \
+		-run '^Test(CollectionGenerationAdmissionAndRoutes|CollectionGenerationFailuresAndCleanupRetry|WorkerRunsGenerationThroughSidecar|NeMoDecisions)$$'
 
 test-fuzz: ## Run mutational fuzzing briefly for each Fuzz* test
 	@echo "Running fuzz tests (fuzztime=$(FUZZTIME))..."
@@ -430,13 +548,28 @@ test-fuzz: ## Run mutational fuzzing briefly for each Fuzz* test
 	done; \
 	if [ $$failed -ne 0 ]; then exit 1; fi
 	@echo "Fuzz tests complete"
+# Count code exercised across packages, such as handlers called by server tests.
 test-coverage: $(BIN_DIR) ## Run unit tests with coverage
 	@echo "Running unit tests with coverage..."
-	@go test -timeout=$(GO_TEST_TIMEOUT) -v -race -coverprofile=$(BIN_DIR)/coverage.out -covermode=atomic ./internal/... ./cmd/... ./pkg/...
-	@go test -timeout=$(GO_TEST_TIMEOUT) -v -race -coverprofile=$(BIN_DIR)/coverage-init.out -covermode=atomic ./cmd/eval_runtime_init
+	@go test -timeout=$(GO_TEST_TIMEOUT) -v $(RACE_FLAGS) -coverprofile=$(BIN_DIR)/coverage.out -covermode=atomic \
+		-coverpkg=./internal/...,./cmd/...,./pkg/... ./internal/... ./cmd/... ./pkg/...
+	@go test -timeout=$(GO_TEST_TIMEOUT) -v -coverprofile=$(BIN_DIR)/coverage-init.out -covermode=atomic ./cmd/eval_runtime_init
 	@go tool cover -html=$(BIN_DIR)/coverage.out -o $(BIN_DIR)/coverage.html
 	@go tool cover -html=$(BIN_DIR)/coverage-init.out -o $(BIN_DIR)/coverage-init.html
 	@echo "Coverage report generated: $(BIN_DIR)/coverage.html and $(BIN_DIR)/coverage-init.html"
+
+# Fast race detection without coverage instrumentation (avoids race+cover multiplicative overhead).
+test-race: ## Run unit tests with race detector but without coverage
+	@echo "Running unit tests with race detector..."
+	@bash -c 'set -o pipefail; go test -timeout=$(GO_TEST_TIMEOUT) -v $(RACE_FLAGS) ./internal/... ./cmd/... ./pkg/... | ${PWD}/scripts/grcat ${PWD}/.conf.go-test'
+	@bash -c 'set -o pipefail; go test -timeout=$(GO_TEST_TIMEOUT) -v ./tests/features/... -run "^Test" | ${PWD}/scripts/grcat ${PWD}/.conf.go-test'
+	@echo "Race tests complete"
+
+test-fvt-race: start-service ## Run FVT (API + MCP) with race detector but without coverage
+	@echo "Running FVT with race detector (no coverage)..."
+	@SERVER_URL="${SERVER_URL}" make test-fvt test-mcp-fvt; status=$$?; make stop-service; exit $$status
+
+test-all-race: test-race test-fvt-race ## Run all race detector tests (unit + FVT, no coverage)
 
 test-all: test test-scripts test-fvt test-fvt-server test-mcp-fvt ## Run all tests (unit + script regressions + FVT)
 
@@ -448,11 +581,19 @@ test-help: ## Display Go test flags documentation
 ## ------------------------------------------------------------------------------------------------
 
 .PHONY: test-scripts
-test-scripts: ## Run the Python regression tests for the development scripts (scripts/*.py)
+test-scripts: ## Run the Python regression tests for the development and MLflow scripts
 	@echo "Running development script regression tests..."
 	$(call require-python,test-scripts)
 	@$(PYTHON) -m unittest discover -s scripts -v
+	@$(PYTHON) -m unittest discover -s tests/mlflow/scripts -v
 	@echo "Development script regression tests complete"
+
+.PHONY: check-fixtures
+check-fixtures: ## Run benchmark fixture and disconnected e2e checks in one compilation (faster than two separate go test invocations)
+	@echo "Checking benchmark provider fixture counts and disconnected e2e unit tests..."
+	@go test ./tests/features -run '^TestBenchmarkProviderFixtureCounts$$'
+	@go test -timeout=$(GO_TEST_TIMEOUT) -v ./tests/e2e -run '^(TestCuratedBenchmarkMatrixComplete|TestCuratedBenchmarkMatrixMatchesRepositoryConfigs|TestCasesWithCatalogEntriesSeparatesMissingRows|TestRefreshDeploymentTestAPIClientRenewsToken|TestDiscoverDeploymentManifest|TestDeploymentManifestAdapterSelection|TestDeploymentManifestVerifiesProviderImage|TestSelectedAdapterProviderMappingsCoverSupportedAdapters|TestLightEvalStagerCanWriteItsRegistryAsset|TestIsTerminalEvaluationPod|TestFilterCuratedCasesForHFToken|TestHFStagerEnvUsesOptionalSecretReference|TestEvaluationJobStatusDetailsHandlesMissingStatus|TestDiscoverManagedDeploymentNamespaces|TestAdapterImageDetails|TestAdapterIDsForCasesCoversEverySelectedProvider|TestCuratedEvaluationBenchmarkDoesNotMutateCatalog)$$'
+	@echo "Fixture checks complete"
 
 SERVER_URL ?= http://localhost:8080
 
@@ -465,7 +606,7 @@ FVT_OUTPUT ?= --godog.format=junit:${PWD}/$(BIN_DIR)/junit-fvt-report.xml,pretty
 FVT_TAGS ?= --godog.tags=~@ignore && ~@mlflow && ~@cluster && ~@local_runtime && ~@benchmark_providers
 FVT_CONCURRENCY ?= 1
 
-.PHONY: test-benchmarks test-benchmarks-kind test-benchmarks-kind-deploy test-benchmarks-kind-token-check generate-benchmark-configs
+.PHONY: test-benchmarks test-benchmarks-kind test-benchmarks-kind-latest test-benchmarks-kind-deploy test-benchmarks-kind-token-check generate-benchmark-configs
 BENCHMARK_PARALLEL ?= 2
 BENCHMARK_TIMEOUT ?= 30m
 BENCHMARK_RUN ?= TestBenchmarkSmoke
@@ -505,6 +646,35 @@ test-benchmarks: $(GOTESTSUM) ## Run live benchmark smoke tests (requires SERVER
 # operator-packaged images; SKIP_BUILD=true reuses images that are already
 # built. garak and garak-kfp are not curated adapters, so they keep their
 # operator-packaged image either way.
+#
+# ADAPTERS accepts the full curated list, or any comma-separated subset of it:
+#
+#   inspect  lm-evaluation-harness  lighteval  ruler  ifbench  followbench
+#
+# ADAPTER_IMAGES supplies a prebuilt image for a selected adapter instead of
+# building it, as comma-separated adapter=image pairs. Every adapter named there
+# must also be selected by ADAPTERS; the image is pulled into the container
+# runtime (SKIP_BUILD=true requires it to be present instead) and re-tagged into
+# the kind-local registry under the same localhost:<port>/evalhub/... path a
+# built adapter gets, so provider ConfigMaps, the dev-deploy manifest, and the
+# e2e image checks are unchanged. An adapter supplied prebuilt needs neither the
+# eval-hub-contrib nor the lm-evaluation-harness checkout:
+#
+#   make test-benchmarks-kind ADAPTERS=all
+#   make test-benchmarks-kind ADAPTER_IMAGES="$(make adapter-images)"
+#   make test-benchmarks-kind ADAPTERS=all ADAPTER_IMAGES="$(make adapter-images)" \
+#     ADAPTER_IMAGES_PLATFORM=linux/amd64
+#   make test-benchmarks-kind ADAPTERS=inspect,lm-evaluation-harness \
+#     ADAPTER_IMAGES='inspect=quay.io/evalhub/community-inspect@sha256:...'
+#   make test-benchmarks-kind ADAPTERS=all \
+#     ADAPTER_IMAGES='lighteval=quay.io/evalhub/community-lighteval@sha256:...,ruler=quay.io/evalhub/community-ruler@sha256:...'
+#
+# With ADAPTER_IMAGES empty every selected adapter is built from source. An
+# adapter builds from source only while it stays in ADAPTERS and is omitted from
+# ADAPTER_IMAGES; removing it from ADAPTERS instead builds and publishes nothing
+# for it, so its provider keeps the operator-packaged image. The pairs cover the
+# whole curated list, so any of inspect, lm-evaluation-harness, lighteval, ruler,
+# ifbench, or followbench can be supplied prebuilt.
 #
 # A full run is large, so KIND_BENCHMARK_PARALLEL bounds how many evaluation
 # jobs run at once and KIND_BENCHMARK_TIMEOUT bounds total wall time; lower the
@@ -565,10 +735,13 @@ test-benchmarks-kind-token-check:
 
 # Deploy (or reuse) the kind cluster with the adapter set the benchmark run
 # needs; `make dev-deploy` on its own keeps its smaller ADAPTERS default.
+# ADAPTER_IMAGES passes through, so a run can use prebuilt adapter images;
+# ADAPTER_IMAGES_PLATFORM passes through with it for amd64-only images.
 test-benchmarks-kind-deploy: test-benchmarks-kind-token-check
-	@ADAPTERS="$(KIND_BENCHMARK_ADAPTERS)" $(MAKE) dev-deploy
+	@ADAPTERS="$(KIND_BENCHMARK_ADAPTERS)" ADAPTER_IMAGES="$(ADAPTER_IMAGES)" \
+		ADAPTER_IMAGES_PLATFORM="$(ADAPTER_IMAGES_PLATFORM)" $(MAKE) dev-deploy
 
-test-benchmarks-kind: test-benchmarks-kind-deploy ## Run benchmark smoke tests against the local kind cluster (deploys it first; SKIP_BUILD=true reuses built images)
+test-benchmarks-kind: test-benchmarks-kind-deploy ## Run benchmark smoke tests on kind (deploys first; ADAPTERS=all|inspect,lm-evaluation-harness,lighteval,ruler,ifbench,followbench; ADAPTER_IMAGES=<adapter=image>[,<adapter=image>...]; SKIP_BUILD=true reuses built images)
 	@set -eu; \
 	if [ ! -f "$(KIND_KUBECONFIG)" ]; then \
 		echo "FAIL: private dev-deploy kubeconfig not found: $(KIND_KUBECONFIG). Run make dev-deploy first."; exit 1; \
@@ -587,12 +760,14 @@ test-benchmarks-kind: test-benchmarks-kind-deploy ## Run benchmark smoke tests a
 		'  annotations:' '    $(KIND_BENCHMARK_OWNERSHIP_ANNOTATION): $(KIND_CLUSTER_NAME)' \
 		'type: Opaque' 'stringData:' \
 		'  api-key: target-test-token' \
+		'  sdg_api-key: target-test-token' \
+		'  sdg_url: $(KIND_BENCHMARK_MODEL_URL)' \
 		'  judge_api-key: $(KIND_BENCHMARK_JUDGE_API_KEY)' \
 		'  judge_url: $(KIND_BENCHMARK_JUDGE_URL)' \
 		'  grader_api-key: $(KIND_BENCHMARK_JUDGE_API_KEY)' \
 		'  grader_url: $(KIND_BENCHMARK_JUDGE_URL)' \
 		| kubectl --kubeconfig "$(KIND_KUBECONFIG)" -n "$(KIND_BENCHMARK_TENANT)" apply -f - >/dev/null; \
-	echo "Applied the dev-deploy-owned mock-auth Secret $(KIND_BENCHMARK_MODEL_SECRET) with the mock target, judge, and grader keys."; \
+	echo "Applied the dev-deploy-owned mock-auth Secret $(KIND_BENCHMARK_MODEL_SECRET) with the mock target, SDG, judge, and grader keys."; \
 	token_duration="$(KIND_BENCHMARK_TOKEN_DURATION)"; \
 	token="$$(kubectl --kubeconfig "$(KIND_KUBECONFIG)" -n "$(KIND_BENCHMARK_TENANT)" create token evalhub-local-service --duration="$$token_duration")"; \
 	echo "Running benchmark smoke tests against $(KIND_BENCHMARK_SERVER_URL) with model $(KIND_BENCHMARK_MODEL_NAME) and a $$token_duration token for the $(KIND_BENCHMARK_TIMEOUT) deadline."; \
@@ -611,6 +786,20 @@ test-benchmarks-kind: test-benchmarks-kind-deploy ## Run benchmark smoke tests a
 	BENCHMARK_RUN="$(KIND_BENCHMARK_RUN)" \
 	$(MAKE) test-benchmarks
 
+# The pairs have to be produced by the recipe shell: `$(make adapter-images)`
+# is a make variable reference (make has no `make` function), so it expands to
+# nothing and the run would silently build every adapter from source and require
+# their checkouts. The escaped substitution captures the value `make
+# adapter-images` prints, and `set -e` aborts the recipe when it fails (for
+# example an unreadable provider config), so the benchmark target never starts
+# with a missing or truncated ADAPTER_IMAGES. `ADAPTERS=all` is pinned on the
+# substitution as well: an inherited ADAPTERS would otherwise resolve a subset of
+# the pairs this run passes with ADAPTERS=all.
+test-benchmarks-kind-latest: ## Run benchmark smoke tests on kind with all curated adapters supplied as the prebuilt images their provider configs declare
+	@set -eu; \
+	adapter_images="$$($(MAKE) --no-print-directory adapter-images ADAPTERS=all)"; \
+	$(MAKE) test-benchmarks-kind ADAPTERS=all ADAPTER_IMAGES="$$adapter_images" ADAPTER_IMAGES_PLATFORM=linux/amd64
+
 generate-benchmark-configs: ## Create missing per-benchmark smoke fixtures from config/providers
 	go run ./tests/benchmarks/generate
 
@@ -620,7 +809,7 @@ test-setup: venv ## Set up Python test environment (venv + eval-hub-sdk adapter)
 
 test-fvt: $(BIN_DIR) test-setup ## Run FVT (Functional Verification Tests) using godog
 	@echo "Running FVT tests..."
-	@if [ -f $(VENV_DIR)/bin/activate ]; then . $(VENV_DIR)/bin/activate; else . $(VENV_DIR)/Scripts/activate; fi && bash -c 'set -o pipefail; go test ${FVT_TESTS} ${FVT_OUTPUT} "${FVT_TAGS}" -timeout=$(GO_TEST_TIMEOUT) -v -race | ${PWD}/scripts/grcat ${PWD}/.conf.go-integration-test'
+	@if [ -f $(VENV_DIR)/bin/activate ]; then . $(VENV_DIR)/bin/activate; else . $(VENV_DIR)/Scripts/activate; fi && bash -c 'set -o pipefail; go test ${FVT_TESTS} ${FVT_OUTPUT} "${FVT_TAGS}" -timeout=$(GO_TEST_TIMEOUT) -v $(RACE_FLAGS) | ${PWD}/scripts/grcat ${PWD}/.conf.go-integration-test'
 
 test-fvt-server: start-service ## Run FVT tests using godog against a running server
 	@SERVER_URL="${SERVER_URL}" make test-fvt; status=$$?; make stop-service; exit $$status
@@ -633,7 +822,7 @@ test-fvt-server-local-mlflow: ## Run FVT (incl. @mlflow) against a local server;
 
 test-fvt-coverage: $(BIN_DIR)## Run integration (FVT) tests with coverage
 	@echo "Running integration (FVT) tests with coverage..."
-	@go test ${FVT_TESTS} ${FVT_OUTPUT} "${FVT_TAGS}" -timeout=$(GO_TEST_TIMEOUT) -v -race -coverprofile=$(BIN_DIR)/coverage-fvt.out -covermode=atomic
+	@go test ${FVT_TESTS} ${FVT_OUTPUT} "${FVT_TAGS}" -timeout=$(GO_TEST_TIMEOUT) -v $(RACE_FLAGS) -coverprofile=$(BIN_DIR)/coverage-fvt.out -covermode=atomic
 	@go tool cover -html=$(BIN_DIR)/coverage-fvt.out -o $(BIN_DIR)/coverage-fvt.html
 	@echo "Coverage report generated: $(BIN_DIR)/coverage-fvt.html"
 
@@ -645,6 +834,18 @@ test-fvt-server-coverage: start-service-coverage ## Run FVT tests using godog ag
 	@echo "Coverage report generated: $(BIN_DIR)/coverage-fvt.html"
 
 test-all-coverage: test-coverage test-fvt-server-coverage ## Run all tests (unit + FVT) with coverage
+
+.PHONY: test-mlflow test-mlflow-matrix
+MLFLOW_PKG ?= ./internal/eval_hub/mlflow
+# The default unit run exercises a representative MLflow subset (oldest release,
+# first workspaces-capable release, newest release) because every case starts a
+# real tracking server (~6s each). The full release matrix runs in its own CI job
+# and can be run on demand with `make test-mlflow-matrix`.
+test-mlflow: ## Run the representative MLflow integration subset
+	@MLFLOW_VERSION_MATRIX=subset go test -timeout=$(GO_TEST_TIMEOUT) -v $(MLFLOW_PKG) -run TestMLFlowIntegration -count=1
+
+test-mlflow-matrix: ## Run the full MLflow release matrix (every supported version)
+	@MLFLOW_VERSION_MATRIX=full go test -timeout=$(GO_TEST_TIMEOUT) -v $(MLFLOW_PKG) -run TestMLFlowIntegration -count=1
 
 ${GOBIN}/go-cover-treemap:
 	go install github.com/nikolaydubina/go-cover-treemap@latest
@@ -1151,7 +1352,7 @@ MCP_FVT_TESTS ?= ./tests/mcp/features/...
 
 test-mcp-fvt: $(BIN_DIR) ## Run MCP godog feature tests (tests/mcp/features)
 	@echo "Running MCP godog tests..."
-	@go test -timeout=$(GO_TEST_TIMEOUT) -v -race ${MCP_FVT_TESTS}
+	@go test -timeout=$(GO_TEST_TIMEOUT) -v $(RACE_FLAGS) ${MCP_FVT_TESTS}
 
 test-mcp-e2e: start-service ## Run end-to-end MCP tests
 	@echo "Running end-to-end MCP tests..."
