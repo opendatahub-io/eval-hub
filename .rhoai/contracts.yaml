@@ -3,14 +3,14 @@ kind: ContractSet
 metadata:
   name: eval-hub
 spec:
-  # Repository default baseline: the newest commit that opendatahub-io/eval-hub
-  # main and red-hat-data-services/eval-hub on rhoai-3.7-ea.1 share, i.e. the
-  # commit the RHOAI 3.7 EA1 release was based on. Taken from
-  #   python3 cmd/release-baseline/release_baseline.py resolve \
-  #     --release 3.7-ea.1 --repo opendatahub-io/eval-hub
+  # Repository default baseline: the action timing change from eval-hub/eval-hub #1378.
+  # Reason: accept the collection generation API changes from eval-hub/eval-hub
+  # #1378, which added last_completed_action values and replaced action summary
+  # with started_at and duration_ms.
+  # Tracking: https://github.com/opendatahub-io/eval-hub/pull/257
   # Moving this forward needs approval from someone other than the author.
   baseline:
-    refs: ["a4d7016d188df2751236896b4da68da7ef173567"]
+    refs: ["28a56e4011708a310c84fd4df0f5e2e7cc64beb2"]
 
   contracts:
     # Public API: what the service serves at /openapi.yaml and what its
